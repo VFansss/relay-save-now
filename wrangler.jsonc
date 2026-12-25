@@ -7,7 +7,11 @@
   "main": "src/cloudflare/worker.ts",
   "compatibility_date": "2026-12-01",
   "keep_vars": true,
-  "observability": { "traces": { "enabled": false } },
+  "observability": {
+    "redact_query_string": true,
+    "logs": { "invocation_logs": false },
+    "traces": { "enabled": false }
+  },
   "durable_objects": {
     "bindings": [
       { "name": "HUB", "class_name": "HubObject" },
