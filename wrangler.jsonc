@@ -6,6 +6,7 @@
   "name": "relay-save-now",
   "main": "src/cloudflare/worker.ts",
   "compatibility_date": "2026-12-01",
+  "keep_vars": true,
   "observability": { "traces": { "enabled": false } },
   "durable_objects": {
     "bindings": [

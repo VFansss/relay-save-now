@@ -278,7 +278,19 @@ $('telegram-test').addEventListener('submit', async e => {
       start('Invalid monitor token');
     }
     const messages = { 204: 'Telegram accepted the message.', 404: 'Telegram is unavailable in this runtime.',
-      429: 'Too many tests. Try again in a minute.', 503: 'Configure the Telegram Worker secrets first.' };
+      429: 'Too many tests. Try again in a minute.',
+      502: 'Telegram delivery failed. Check the BotFather token and chat ID. For a private chat, send /start to the bot first.' };
+    if (r.status === 503) {
+      const { error } = await r.json();
+      const hints = {
+        telegram_bot_token_missing: 'TELEGRAM_BOT_TOKEN is missing from the deployed Worker.',
+        telegram_bot_token_format: 'TELEGRAM_BOT_TOKEN must contain the raw BotFather token (digits:token).',
+        telegram_chat_id_missing: 'TELEGRAM_CHAT_ID is missing from the deployed Worker.',
+        telegram_chat_id_format: 'TELEGRAM_CHAT_ID must be a numeric chat ID or a public @username.'
+      };
+      status.textContent = Object.hasOwn(hints, error) ? hints[error] : 'Check the Telegram settings on the deployed Worker.';
+      return;
+    }
     status.textContent = messages[r.status] || 'Telegram delivery failed.';
   } catch {
     status.textContent = 'Telegram delivery failed.';

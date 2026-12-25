@@ -246,7 +246,16 @@ paths:
         '413': { description: Notification request body exceeds 8192 bytes. }
         '429': { $ref: '#/components/responses/RateLimited' }
         '502': { description: Telegram delivery failed. }
-        '503': { description: Telegram secrets are unavailable. }
+        '503':
+          description: A Telegram setting is missing or malformed on the deployed Worker.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    enum: [telegram_bot_token_missing, telegram_bot_token_format, telegram_chat_id_missing, telegram_chat_id_format]
 components:
   schemas:
     MonitorUsageResponse:

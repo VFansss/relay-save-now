@@ -293,7 +293,11 @@ test('limits Telegram tests, deduplicates openings and sends quota threshold and
       delivered.push(text);
       return Response.json({ ok: true });
     };
-    const telegram = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, fakeFetch);
+    expect(new TelegramNotifications(sql, undefined, '42').configurationError).toBe('telegram_bot_token_missing');
+    expect(new TelegramNotifications(sql, 'bot123:fake_test_key', '42').configurationError).toBe('telegram_bot_token_format');
+    expect(new TelegramNotifications(sql, '123:fake_test_key', undefined).configurationError).toBe('telegram_chat_id_missing');
+    expect(new TelegramNotifications(sql, '123:fake_test_key', 'invalid').configurationError).toBe('telegram_chat_id_format');
+    const telegram = new TelegramNotifications(sql, ' 123:fake_test_key\r\n', 42, () => now, fakeFetch);
     expect(telegram.claimOpening('id')).toBe(true);
     expect(telegram.claimOpening('id')).toBe(false);
     expect(Array.from({ length: 4 }, () => telegram.claimTest())).toEqual([true, true, true, false]);

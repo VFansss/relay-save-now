@@ -24,7 +24,7 @@ interface Env {
   ROOMS: DurableObjectNamespace<RoomObject>;
   MONITOR_TOKEN?: string;
   TELEGRAM_BOT_TOKEN?: string;
-  TELEGRAM_CHAT_ID?: string;
+  TELEGRAM_CHAT_ID?: string | number;
   LIMITER?: RateLimit;
 }
 
@@ -241,7 +241,8 @@ export class HubObject extends DurableObject<Env> {
   }
 
   private async notificationRequest(request: Request, opening: boolean): Promise<ApiAnswer> {
-    if (!this.telegram.enabled) return opening ? NO_CONTENT : error(503, 'telegram_disabled');
+    const configError = this.telegram.configurationError;
+    if (configError) return opening ? NO_CONTENT : error(503, configError);
     const parsed = await readJsonBody(request, 8192);
     if ('status' in parsed) return parsed;
     const body = parsed.value;

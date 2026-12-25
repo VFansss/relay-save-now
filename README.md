@@ -51,7 +51,7 @@ The request activity table also counts authenticated monitor reads and marks
 manual refreshes, automatic polling, and navigation.
 All time keeps cumulative totals after 30-day chart data expires.
 
-Set both Telegram Worker secrets below, then use **Monitor settings → Send
+Set both Telegram Worker values below, then use **Monitor settings → Send
 Telegram test**. For a private chat, send the bot a message first. The Worker
 sends an alert on authenticated monitor opening, at 70% of the global daily
 relay byte budget, and at the UTC reset after an alert. The quota alert includes
@@ -82,8 +82,8 @@ copy runtime secrets to Cloudflare.
 | 1 | `CLOUDFLARE_ACCOUNT_ID` | GH | Environment variable | Deploy | Target Cloudflare account ID |
 | 2 | `CLOUDFLARE_API_TOKEN` | GH | Environment secret | Deploy | **Edit Cloudflare Workers** token scoped to the target account and any managed zones |
 | 3 | `MONITOR_TOKEN` | CF or local | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
-| 4 | `TELEGRAM_BOT_TOKEN` | CF | Worker secret | Telegram notifications | Bot token from BotFather |
-| 5 | `TELEGRAM_CHAT_ID` | CF | Worker secret | Telegram notifications | Chat ID for alerts and test messages |
+| 4 | `TELEGRAM_BOT_TOKEN` | CF | Worker secret | Telegram notifications | Raw token from BotFather, in `digits:token` format |
+| 5 | `TELEGRAM_CHAT_ID` | CF | Worker variable or secret | Telegram notifications | Numeric chat ID for private chats and groups, or public channel `@username` |
 
 ### Local only (Bun)
 

@@ -5,13 +5,18 @@ const DAY = 86_400_000;
 export const ALERT_THRESHOLD = 0.7;
 
 export class TelegramNotifications {
+  private readonly token: string;
+  private readonly chatId: string;
+
   constructor(
     private readonly sql: Sql,
-    private readonly token: string | undefined,
-    private readonly chatId: string | undefined,
+    token: string | undefined,
+    chatId: string | number | undefined,
     private readonly now = Date.now,
     private readonly request: (url: string, init: RequestInit) => Promise<Response> = (url, init) => fetch(url, init),
   ) {
+    this.token = typeof token === 'string' ? token.trim() : '';
+    this.chatId = typeof chatId === 'string' ? chatId.trim() : Number.isSafeInteger(chatId) ? String(chatId) : '';
     if (!this.enabled) return;
     sql.exec('CREATE TABLE IF NOT EXISTS telegram_openings (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS telegram_tests (at INTEGER NOT NULL)');
@@ -19,7 +24,15 @@ export class TelegramNotifications {
   }
 
   get enabled(): boolean {
-    return /^\d+:[A-Za-z0-9_-]+$/.test(this.token ?? '') && /^(-?\d+|@[A-Za-z0-9_]+)$/.test(this.chatId ?? '');
+    return this.configurationError === null;
+  }
+
+  get configurationError(): string | null {
+    if (!this.token) return 'telegram_bot_token_missing';
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(this.token)) return 'telegram_bot_token_format';
+    if (!this.chatId) return 'telegram_chat_id_missing';
+    if (!/^(-?\d+|@[A-Za-z0-9_]+)$/.test(this.chatId)) return 'telegram_chat_id_format';
+    return null;
   }
 
   claimOpening(id: string): boolean {
