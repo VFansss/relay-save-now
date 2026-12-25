@@ -64,7 +64,7 @@ export default {
       if (!env.LIMITER) {
         return respond({ status: 503, type: 'application/json', body: '{"error":"relay_unavailable"}' });
       }
-      const refused = await hub.admit(ip, relay.scope);
+      const refused = await hub.admit(ip, relay.scope, create ? 'createRoom' : 'joinRoom');
       if (refused) return respond(roomAnswer({ refused }));
     }
 
@@ -181,8 +181,8 @@ export class HubObject extends DurableObject<Env> {
     this.hub.cancelRoom(code);
   }
 
-  admit(ip: string, scope: RelayScope): LimitKind | null {
-    return this.hub.admit(ip, scope);
+  admit(ip: string, scope: RelayScope, operation: 'createRoom' | 'joinRoom'): LimitKind | null {
+    return this.hub.admit(ip, scope, operation);
   }
 
   report(r: RoomReport): void {

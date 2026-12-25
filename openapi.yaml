@@ -127,6 +127,8 @@ paths:
     get:
       operationId: getMonitorLive
       security: [{ MonitorToken: [] }]
+      parameters:
+        - $ref: '#/components/parameters/MonitorSource'
       responses:
         '200':
           description: Current room, link, and request counters with today's relay usage by API version and game.
@@ -145,13 +147,14 @@ paths:
       operationId: getMonitorSummary
       security: [{ MonitorToken: [] }]
       parameters:
+        - $ref: '#/components/parameters/MonitorSource'
         - name: range
           in: query
           required: true
-          schema: { type: string, enum: [day, 7d, 30d] }
+          schema: { type: string, enum: [day, 7d, 30d, all] }
       responses:
         '200':
-          description: Aggregated counters for the selected range, with relay usage by API version and game and a per-game breakdown in each time bucket.
+          description: Aggregated counters for the selected range. All-time summaries contain totals and an empty time series.
           content:
             application/json:
               schema:
@@ -189,6 +192,7 @@ paths:
       operationId: getMonitorEvents
       security: [{ MonitorToken: [] }]
       parameters:
+        - $ref: '#/components/parameters/MonitorSource'
         - name: n
           in: query
           schema: { type: integer, minimum: 1, maximum: 1000, default: 100 }
@@ -205,8 +209,17 @@ components:
   schemas:
     MonitorUsageResponse:
       type: object
-      required: [relayUsage]
+      required: [relayUsage, requestActivity]
       properties:
+        requestActivity:
+          type: array
+          description: Counts of admitted room requests and authenticated monitor reads, attributed to operation and monitor trigger where available.
+          items:
+            type: object
+            required: [operation, requests]
+            properties:
+              operation: { type: string }
+              requests: { type: integer, minimum: 0 }
         relayUsage:
           type: array
           items:
@@ -229,6 +242,11 @@ components:
                 minimum: 0
                 description: UTF-8 bytes accepted for forwarding, attributed to the API version and game of the room creator.
   parameters:
+    MonitorSource:
+      name: source
+      in: query
+      description: Optional trigger for attributing dashboard reads. Unrecognized or missing values are counted as other API reads.
+      schema: { type: string, enum: [refresh, poll, navigation] }
     GameId:
       name: gameId
       in: path

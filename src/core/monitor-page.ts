@@ -77,6 +77,7 @@ form input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-rad
     <button data-tab="day">Today</button>
     <button data-tab="7d">7 days</button>
     <button data-tab="30d">30 days</button>
+    <button data-tab="all">All time</button>
   </nav>
   <section id="view"></section>
   <h2 style="font-size:16px">Recent events</h2>
@@ -109,6 +110,19 @@ function renderRelayUsage(usage, period) {
     + '<tr><th>API version</th><th>Game</th><th>Requests</th><th>Relayed bytes</th></tr>'
     + (rows || '<tr><td colspan="4" class="muted">No relay activity yet</td></tr>') + '</table>';
 }
+function renderRequestActivity(activity) {
+  const operations = { createRoom: 'Create room', joinRoom: 'WebSocket upgrade', historical: 'Relay · previous totals',
+    live: 'Monitor · live', summary: 'Monitor · summary', events: 'Monitor · events' };
+  const sources = { refresh: 'Manual refresh', navigation: 'Open or change view', poll: 'Auto-refresh', other: 'Other API read' };
+  const rows = activity.map(row => {
+    const [, op, source] = row.operation.split('.');
+    return '<tr><td>' + esc(operations[op] || op) + '</td><td>' + esc(sources[source] || '—')
+      + '</td><td class="n">' + num(row.requests) + '</td></tr>';
+  }).join('');
+  return '<table><caption>Request activity · ' + num(activity.reduce((sum, row) => sum + row.requests, 0))
+    + ' total</caption><tr><th>Operation</th><th>Trigger</th><th>Requests</th></tr>'
+    + (rows || '<tr><td colspan="3" class="muted">No recorded requests</td></tr>') + '</table>';
+}
 function renderLive(l) {
   return '<div class="cards">'
     + card('rooms open now', num(l.rooms))
@@ -116,7 +130,7 @@ function renderLive(l) {
     + card('guests connected', num(l.guests))
     + card('direct / relay', num(l.direct) + ' / ' + num(l.relay))
     + card('relay requests today', num(l.requestsToday))
-    + '</div>' + renderRelayUsage(l.relayUsage, 'Today (UTC)');
+    + '</div>' + renderRelayUsage(l.relayUsage, 'Today (UTC)') + renderRequestActivity(l.requestActivity);
 }
 function renderChart(s) {
   const ids = [...new Set([...Object.keys(GAMES), ...s.relayUsage.map(row => row.gameId)])];
@@ -154,11 +168,12 @@ function renderSummary(s) {
     + card('limits hit', '<span class="' + (t.limit ? 'bad' : '') + '">' + num(t.limit) + '</span>')
     + card('errors', '<span class="' + (t.error ? 'bad' : '') + '">' + num(t.error) + '</span>')
     + '</div>'
-    + renderChart(s)
-    + renderRelayUsage(s.relayUsage, { day: 'Today (UTC)', '7d': '7 days', '30d': '30 days' }[s.range])
+    + (s.range === 'all' ? '<p class="muted">Recorded since ' + new Date(s.from).toISOString().slice(0, 10) + ' (UTC)</p>' : renderChart(s))
+    + renderRelayUsage(s.relayUsage, { day: 'Today (UTC)', '7d': '7 days', '30d': '30 days', all: 'All time' }[s.range])
+    + renderRequestActivity(s.requestActivity)
     + '<table><tr><th>Metric</th><th class="n">Total</th></tr>' + (rows || '<tr><td colspan="2" class="muted">No activity yet</td></tr>') + '</table>';
 }
-async function refresh() {
+async function refresh(source) {
   const token = localStorage.getItem(KEY);
   if (!token || pending) return;
   const request = new AbortController();
@@ -166,10 +181,9 @@ async function refresh() {
   pending = request;
   $('refresh-now').disabled = true;
   try {
-    const [stats, ev] = await Promise.all([
-      api(range === 'live' ? 'live' : 'summary?range=' + range, token, request.signal),
-      api('events?n=60', token, request.signal),
-    ]);
+    const ev = await api('events?n=60&source=' + source, token, request.signal);
+    const statsPath = range === 'live' ? 'live?source=' : 'summary?range=' + range + '&source=';
+    const stats = await api(statsPath + source, token, request.signal);
     if (request.signal.aborted) return;
     $('view').innerHTML = range === 'live' ? renderLive(stats) : renderSummary(stats);
     $('events').innerHTML = '<tr><th>When (UTC)</th><th>Event</th><th>Detail</th></tr>'
@@ -203,8 +217,8 @@ function show(next) {
   stopRefresh();
   tab = next;
   document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
-  refresh();
-  if (tab === 'live') timer = setInterval(refresh, 10000);
+  refresh('navigation');
+  if (tab === 'live') timer = setInterval(() => refresh('poll'), 10000);
 }
 function start(error = '') {
   const has = !!localStorage.getItem(KEY);
@@ -226,7 +240,7 @@ $('login').addEventListener('submit', e => {
   start();
 });
 $('logout').addEventListener('click', () => { localStorage.removeItem(KEY); start(); });
-$('refresh-now').addEventListener('click', () => refresh());
+$('refresh-now').addEventListener('click', () => refresh('refresh'));
 document.querySelectorAll('nav [data-tab]').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));
 start();
 </script></main></body></html>`;

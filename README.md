@@ -43,6 +43,9 @@ The monitor groups relay requests and forwarded UTF-8 WebSocket bytes by API
 version and registered game. Charts count room creation and WebSocket upgrade
 requests admitted by the relay. The monitor aggregates sizes without storing
 the payload.
+The request activity table also counts authenticated monitor reads and marks
+manual refreshes, automatic polling, and navigation.
+All time keeps cumulative totals after 30-day chart data expires.
 
 ## Abuse limits
 

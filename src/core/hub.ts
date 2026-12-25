@@ -62,7 +62,7 @@ export class Hub {
     this.gate.roomClosed(allocation);
   }
 
-  admit(ip: string, scope: RelayScope): LimitKind | null {
+  admit(ip: string, scope: RelayScope, operation: 'createRoom' | 'joinRoom'): LimitKind | null {
     const now = this.now();
     if (this.monitor.busy()) {
       this.refuse('daily', now);
@@ -73,6 +73,7 @@ export class Hub {
     else {
       this.monitor.add({ requests: 1 }, now);
       this.monitor.addRelayUsage(scope, 1, 0, now);
+      this.monitor.countRequest(`relay.${operation}`, now);
     }
     return limit;
   }

@@ -15,8 +15,13 @@ const json = (status: number, value: unknown): ApiAnswer => ({
   body: JSON.stringify(value),
 });
 
-const RANGES: readonly Range[] = ['day', '7d', '30d'];
+const RANGES: readonly Range[] = ['day', '7d', '30d', 'all'];
 const MAX_EVENTS = 1000;
+const MONITOR_READS: Readonly<Record<string, string>> = {
+  '/monitor/api/live': 'live',
+  '/monitor/api/summary': 'summary',
+  '/monitor/api/events': 'events',
+};
 
 function sameSecret(a: string, b: string): boolean {
   let diff = a.length ^ b.length;
@@ -52,16 +57,21 @@ export function monitorRequest(
   if (path !== '/monitor' && !path.startsWith('/monitor/')) return null;
   const door = monitorGate(path, auth, token);
   if (door) return door;
+  if (!Object.hasOwn(MONITOR_READS, path)) return json(404, { error: 'not_found' });
+  const m = monitor();
+  const source = query('source');
+  const origin = source === 'refresh' || source === 'poll' || source === 'navigation' ? source : 'other';
+  m.countRequest(`monitor.${MONITOR_READS[path]}.${origin}`);
   switch (path) {
     case '/monitor/api/live':
-      return json(200, monitor().live());
+      return json(200, m.live());
     case '/monitor/api/summary': {
       const range = query('range') as Range;
-      return RANGES.includes(range) ? json(200, monitor().summary(range)) : json(400, { error: 'range' });
+      return RANGES.includes(range) ? json(200, m.summary(range)) : json(400, { error: 'range' });
     }
     case '/monitor/api/events': {
       const n = Math.min(MAX_EVENTS, Math.max(1, Number(query('n')) || 100));
-      return json(200, monitor().recent(n));
+      return json(200, m.recent(n));
     }
     default:
       return json(404, { error: 'not_found' });

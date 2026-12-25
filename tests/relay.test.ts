@@ -236,22 +236,44 @@ test('builds the chart from game traffic and keeps monitor reads out of request 
   try {
     const sql = { exec: (text: string, ...params: (number | string | null)[]) =>
       db.query(text).all(...params) as Record<string, unknown>[] };
-    const now = Date.UTC(2026, 11, 25, 12);
+    let now = Date.UTC(2026, 11, 25, 12);
     const monitor = new Monitor(sql, baseCfg.monitor, () => now);
     monitor.add({ requests: 37 });
     monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'bdu2k5' }, 2, 100, now - 3_600_000);
     monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'hell2k' }, 1, 200);
-    for (const path of ['live', 'events', 'summary', 'live', 'summary']) {
-      expect(monitorRequest(`/monitor/api/${path}`, () => '7d', 'Bearer test', () => monitor, 'test')?.status).toBe(200);
+    monitor.countRequest('relay.createRoom');
+    for (const [path, source] of [['live', 'poll'], ['events', 'refresh'], ['summary', 'refresh'], ['live', 'poll'], ['summary', 'navigation']]) {
+      expect(monitorRequest(`/monitor/api/${path}`, key => key === 'source' ? source ?? null : '7d', 'Bearer test', () => monitor, 'test')?.status).toBe(200);
     }
     expect(monitor.live().requestsToday).toBe(3);
     expect(monitor.summary('7d').totals.requests).toBe(3);
+    expect(monitor.summary('7d').requestActivity).toEqual([
+      { operation: 'monitor.events.refresh', requests: 1 },
+      { operation: 'monitor.live.poll', requests: 2 },
+      { operation: 'monitor.summary.navigation', requests: 1 },
+      { operation: 'monitor.summary.refresh', requests: 1 },
+      { operation: 'relay.createRoom', requests: 1 },
+      { operation: 'relay.historical', requests: 2 },
+    ]);
     expect(monitor.summary('7d').series.at(-1)?.games).toEqual([
       { gameId: 'bdu2k5', requests: 2, bytes: 100 },
       { gameId: 'hell2k', requests: 1, bytes: 200 },
     ]);
     expect(monitor.summary('day').series.at(-2)?.games).toEqual([{ gameId: 'bdu2k5', requests: 2, bytes: 100 }]);
-    expect(sql.exec("SELECT value FROM hourly WHERE metric = 'requests'")).toEqual([{ value: 37 }]);
+    expect(sql.exec("SELECT value FROM hourly WHERE metric = 'requests' AND hour >= 0")).toEqual([{ value: 37 }]);
+    // Simulate upgrading a database created before lifetime totals existed.
+    sql.exec('DELETE FROM monitor_state');
+    sql.exec('DELETE FROM hourly WHERE hour < 0');
+    sql.exec('DELETE FROM relay_usage WHERE hour < 0');
+    const upgraded = new Monitor(sql, baseCfg.monitor, () => now);
+    const totals = upgraded.summary('all');
+    expect(totals.totals.requests).toBe(3);
+    expect(totals.requestActivity.reduce((sum, row) => sum + row.requests, 0)).toBe(8);
+    expect(totals.series).toEqual([]);
+    now += 31 * 86_400_000;
+    upgraded.prune();
+    expect(upgraded.summary('30d').totals.requests).toBe(0);
+    expect(new Monitor(sql, baseCfg.monitor, () => now).summary('all').relayUsage).toEqual(totals.relayUsage);
   } finally {
     db.close();
   }

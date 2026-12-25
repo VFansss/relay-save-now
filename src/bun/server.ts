@@ -107,7 +107,7 @@ export function startServer(o: BunServerOptions): RunningServer {
       const code = req.method === 'GET' && req.headers.get('upgrade')?.toLowerCase() === 'websocket'
         ? roomPath(relay.path) : null;
       if (create || code) {
-        const refused = hub.admit(ipOf(req, srv), relay.scope);
+        const refused = hub.admit(ipOf(req, srv), relay.scope, create ? 'createRoom' : 'joinRoom');
         if (refused) return respond(roomAnswer({ refused }));
       }
 
