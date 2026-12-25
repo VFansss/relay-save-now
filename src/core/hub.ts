@@ -25,9 +25,9 @@ export class Hub {
 
   createRoom(
     ip: string,
-    kind: RoomKind = 'memory-card',
-    opts: { pairCode?: string; taken?: (code: string) => boolean; scope?: RelayScope } = {},
-  ): RoomState | { refused: LimitKind } {
+    kind: RoomKind,
+    opts: { pairCode?: string; taken?: (code: string) => boolean; scope: RelayScope },
+  ): (RoomState & { allocation: string }) | { refused: LimitKind } {
     const now = this.now();
     const busy = this.monitor.busy();
     this.monitor.add({ requests: 1 }, now);
@@ -42,14 +42,17 @@ export class Hub {
       while (taken(code)) code = newRoomCode(this.random(this.cfg.codeLength));
     }
 
-    const limit = this.gate.room(ip, roomId(code, opts.scope), now);
+    const hostKey = hex(this.random(KEY_BYTES));
+    const allocation = `${roomId(code, opts.scope)}/${hostKey}`;
+    const limit = this.gate.room(ip, allocation, now);
     if (limit) return this.refuse(limit, now);
 
     return {
       code,
       scope: opts.scope,
+      allocation,
       kind,
-      hostKey: hex(this.random(KEY_BYTES)),
+      hostKey,
       createdAt: now,
       nextLink: 1,
       sessionBytes: 0,
@@ -59,12 +62,16 @@ export class Hub {
   }
 
   /** Releases a creator's open-room slot when a room failed to initialize (e.g., paired rendezvous already open). */
-  cancelRoom(code: string): void {
-    this.gate.roomClosed(code);
+  cancelRoom(allocation: string): void {
+    this.gate.roomClosed(allocation);
   }
 
   connect(ip: string): LimitKind | null {
     const now = this.now();
+    if (this.monitor.busy()) {
+      this.refuse('daily', now);
+      return 'daily';
+    }
     const limit = this.gate.connect(ip, now);
     if (limit) this.monitor.record({ at: now, kind: 'limit', detail: limit });
     return limit;
@@ -72,8 +79,8 @@ export class Hub {
 
   report(r: RoomReport): void {
     this.monitor.ingest(r);
-    if (r.live === null) {
-      this.gate.roomClosed(r.room);
+    if (r.live === null && r.allocation) {
+      this.gate.roomClosed(r.allocation);
     }
   }
 

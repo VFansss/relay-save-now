@@ -2,7 +2,7 @@
 info:
   title: relay-save-now
   version: 0.1.0
-  description: Draft HTTP contract for the shared save relay.
+  description: Historical design draft. The implemented contract is in ../openapi.yaml.
 servers:
   - url: /
 paths:

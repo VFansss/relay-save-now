@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { testProtocols, testTicket, TEST_TICKET_SECRET } from '../tickets';
 
 const SERVER_DIR = resolve(import.meta.dirname, '../..');
 const PORT = 18787;
@@ -18,7 +19,7 @@ async function waitForReady(timeoutMs = 30_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const r = await fetch(`${BASE}/health`);
+      const r = await fetch(`${BASE}/v1/games/hell2k/health`);
       if (r.ok) return;
     } catch {
       // still booting
@@ -31,7 +32,7 @@ async function waitForReady(timeoutMs = 30_000): Promise<void> {
 async function openWs(url: string): Promise<{ ws: WebSocket; next: () => Promise<Record<string, unknown>> }> {
   const queue: Record<string, unknown>[] = [];
   const waiters: ((msg: Record<string, unknown>) => void)[] = [];
-  const ws = new WebSocket(url);
+  const ws = new WebSocket(url, await testProtocols(url));
   ws.addEventListener('message', ev => {
     const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
     const w = waiters.shift();
@@ -65,6 +66,7 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
       [
         resolve(SERVER_DIR, 'node_modules/wrangler/bin/wrangler.js'),
         'dev', '--port', String(PORT), '--persist-to', stateDir, '--var', `MONITOR_TOKEN:${TOKEN}`,
+        '--var', `RELAY_TICKET_SECRET:${TEST_TICKET_SECRET}`,
       ],
       { cwd: SERVER_DIR, stdio: 'ignore' },
     );
@@ -80,79 +82,29 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
     if (stateDir) await rm(stateDir, { recursive: true, force: true, maxRetries: 5 });
   });
 
-  it('handles Memory Card relay, paired rendezvous, and the monitor', async () => {
-    expect(await (await fetch(`${BASE}/health`)).json()).toMatchObject({ ok: true, relayVersion: 1 });
-    expect(await (await fetch(`${BASE}/v1/health`)).json()).toMatchObject({ ok: true, relayVersion: 1 });
-    expect((await fetch(`${BASE}/api/health`)).status).toBe(404);
-    expect((await fetch(`${BASE}/lobbies`)).status).toBe(404);
-    expect((await fetch(`${BASE}/rooms`, { method: 'POST', body: JSON.stringify({ kind: 'adhoc' }) })).status).toBe(400);
-
-    const created = (await (
-      await fetch(`${BASE}/v1/rooms`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'memory-card' }),
-      })
-    ).json()) as { code: string; kind: string; role: string; hostKey: string };
-    expect(created.code).toHaveLength(6);
-    expect(created.role).toBe('host');
-
-    const host = await openWs(`${WS_BASE}/rooms/${created.code}?v=1&key=${created.hostKey}`);
-    expect(await host.next()).toMatchObject({ r: 'hello', kind: 'memory-card', role: 'host' });
-
-    const guest = await openWs(`${WS_BASE}/v1/rooms/${created.code}`);
-    expect(await guest.next()).toMatchObject({ r: 'hello', kind: 'memory-card', role: 'guest', link: 'g1' });
-    expect(await host.next()).toEqual({ r: 'join', link: 'g1' });
-
-    host.ws.send(JSON.stringify({ r: 'm', link: 'g1', m: { ok: 1 } }));
-    expect(await guest.next()).toEqual({ r: 'm', m: { ok: 1 } });
-
-    // Paired rendezvous on Durable Object
-    const pairId = 'fedcba9876543210fedcba9876543210';
-    const r1 = (await (
-      await fetch(`${BASE}/rooms`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'memory-card', pairId }),
-      })
-    ).json()) as { code: string; role: string };
-    const r2 = (await (
-      await fetch(`${BASE}/rooms`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'memory-card', pairId }),
-      })
-    ).json()) as { code: string; role: string };
-    expect(r1.role).toBe('host');
-    expect(r2.role).toBe('guest');
-
-    // Monitor endpoints
-    expect((await fetch(`${BASE}/monitor/api/live`)).status).toBe(401);
-    const liveRes = await fetch(`${BASE}/monitor/api/live`, {
-      headers: { Authorization: `Bearer ${TOKEN}` },
-    });
-    expect(liveRes.status).toBe(200);
-    const live = (await liveRes.json()) as { memoryCardRooms: number };
-    expect(live.memoryCardRooms).toBeGreaterThanOrEqual(1);
-
-    host.ws.close();
-    guest.ws.close();
-  });
-
   it('attributes game-scoped traffic and isolates paired rooms between games', async () => {
     const root = '/v1/games/hell2k';
     const pairId = 'c0dec0dec0dec0dec0dec0dec0dec0de';
-    const create = async (path: string) => {
-      const response = await fetch(`${BASE}${path}/rooms`, { method: 'POST', body: JSON.stringify({ pairId }) });
+    const create = async (gameId: string) => {
+      const response = await fetch(`${BASE}/v1/games/${gameId}/rooms`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${await testTicket(gameId, { op: 'create' })}` },
+        body: JSON.stringify({ pairId }),
+      });
       expect(response.status).toBe(200);
       return await response.json() as { code: string; role: string; hostKey?: string };
     };
-    expect((await fetch(`${BASE}/health`)).status).toBe(200);
+    expect((await fetch(`${BASE}/health`)).status).toBe(404);
+    expect((await fetch(`${BASE}/v1/rooms`, { method: 'POST' })).status).toBe(404);
     expect((await fetch(`${BASE}/v1/games/unregistered/health`)).status).toBe(404);
-    const created = await create(root);
+    expect((await fetch(`${BASE}${root}/rooms`, { method: 'POST' })).status).toBe(401);
+    const wrongGame = await testTicket('bdu2k5', { op: 'create' });
+    expect((await fetch(`${BASE}${root}/rooms`, { method: 'POST', headers: { Authorization: `Bearer ${wrongGame}` } })).status).toBe(401);
+    expect((await fetch(`${BASE}/monitor/api/live`)).status).toBe(401);
+    const created = await create('hell2k');
     expect(created.role).toBe('host');
-    expect(await create('/v1/games/bdu2k5')).toMatchObject({ role: 'host', code: created.code });
-    expect(await create(root)).toMatchObject({ role: 'guest', code: created.code });
+    expect(await create('bdu2k5')).toMatchObject({ role: 'host', code: created.code });
+    expect(await create('hell2k')).toMatchObject({ role: 'guest', code: created.code });
 
     const host = await openWs(`${WS_BASE}${root}/rooms/${created.code}?key=${created.hostKey}`);
     const guest = await openWs(`${WS_BASE}${root}/rooms/${created.code}`);
@@ -175,7 +127,6 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
       }).toEqual(expect.arrayContaining([
         { apiVersion: 'v1', gameId: 'hell2k', requests: 4, bytes },
         { apiVersion: 'v1', gameId: 'bdu2k5', requests: 1, bytes: 0 },
-        expect.objectContaining({ apiVersion: 'legacy', gameId: null }),
       ]));
     } finally {
       host.ws.close();

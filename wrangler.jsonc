@@ -1,6 +1,6 @@
 // Cloudflare Worker for Memory Card Sync and /monitor.
 // Free plan: SQLite-backed Durable Objects + WebSocket Hibernation + edge Rate Limiting.
-// Secrets (set via `npx wrangler secret put MONITOR_TOKEN`): MONITOR_TOKEN.
+// Set RELAY_TICKET_SECRET for room access and MONITOR_TOKEN for the monitor.
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "relay-save-now",

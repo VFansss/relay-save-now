@@ -3,9 +3,9 @@ info:
   title: relay-save-now
   version: 1.0.0
   description: >-
-    Memory Card Sync relay. Use /v1/games/{gameId} as the base for new integrations.
-    The unscoped /v1/health and /v1/rooms paths and their unversioned aliases
-    support older integrations without game attribution.
+    Memory Card Sync relay. Every relay route requires a registered game ID in
+    /v1/games/{gameId}. Room creation and WebSocket admission require separate
+    single-use relay tickets. See docs/relay-tickets.md for issuance and claims.
     See docs/websocket-v1.md for frame schemas and connection behavior.
 servers:
   - url: /
@@ -36,6 +36,7 @@ paths:
       - $ref: '#/components/parameters/GameId'
     post:
       operationId: createRoom
+      security: [{ RelayTicket: [] }]
       description: >-
         Create a short-code room, or rendezvous with an already paired device.
         With a pairId the first caller receives the host role and the next caller
@@ -45,6 +46,7 @@ paths:
           application/json:
             schema:
               type: object
+              additionalProperties: false
               properties:
                 kind: { const: memory-card }
                 pairId:
@@ -72,20 +74,25 @@ paths:
                       role: { const: guest }
         '400':
           description: Invalid JSON or unsupported room request.
+        '401':
+          $ref: '#/components/responses/InvalidTicket'
+        '413':
+          description: The request body exceeds 1024 bytes.
         '404':
           $ref: '#/components/responses/UnknownGame'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
-          description: Relay busy or daily request budget exhausted.
+          description: Relay unavailable, busy, or daily request budget exhausted.
   /v1/games/{gameId}/rooms/{code}:
     parameters:
       - $ref: '#/components/parameters/GameId'
     get:
       operationId: joinRoom
       description: >-
-        Upgrade to WebSocket. A successful upgrade may still be followed by a
-        closed frame and a WebSocket close when admission is refused.
+        Send subprotocols relay-v1 and ticket.<JWT> with the WebSocket upgrade.
+        The server selects relay-v1. After authentication, a successful upgrade
+        may still be followed by a closed frame if room admission is refused.
       parameters:
         - name: code
           in: path
@@ -102,8 +109,14 @@ paths:
       responses:
         '101':
           description: WebSocket upgrade accepted.
+        '401':
+          $ref: '#/components/responses/InvalidTicket'
         '404':
           description: Unknown or disabled game, unrecognized room path, or request without an upgrade.
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Relay unavailable.
   /monitor:
     get:
       operationId: openMonitor
@@ -197,7 +210,7 @@ components:
               requests:
                 type: integer
                 minimum: 0
-                description: Health, room creation, and WebSocket upgrade requests reaching the relay after the edge limit.
+                description: Room creation and WebSocket upgrade requests with an accepted ticket.
               bytes:
                 type: integer
                 minimum: 0
@@ -212,10 +225,16 @@ components:
         type: string
         pattern: '^[a-z0-9][a-z0-9-]*$'
   securitySchemes:
+    RelayTicket:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
     MonitorToken:
       type: http
       scheme: bearer
   responses:
+    InvalidTicket:
+      description: Missing, expired, used, or incorrectly scoped relay ticket.
     UnknownGame:
       description: Unknown or disabled game.
     RateLimited:

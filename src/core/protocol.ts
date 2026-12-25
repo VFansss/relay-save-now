@@ -8,14 +8,12 @@ import type { RoomKind } from './config';
 export const RELAY_VERSION = 1;
 
 export interface RelayScope {
-  readonly apiVersion: 'legacy' | `v${number}`;
-  readonly gameId: string | null;
+  readonly apiVersion: `v${number}`;
+  readonly gameId: string;
 }
 
-export const LEGACY_SCOPE: RelayScope = { apiVersion: 'legacy', gameId: null };
-
-export function roomId(code: string, scope?: RelayScope): string {
-  return scope?.gameId ? `${scope.apiVersion}/${scope.gameId}/${code}` : code;
+export function roomId(code: string, scope: RelayScope): string {
+  return `${scope.apiVersion}/${scope.gameId}/${code}`;
 }
 
 export type CloseReason =
@@ -229,6 +227,7 @@ export interface CreateRoomRequest {
 export function parseCreateRoomBody(body: unknown): CreateRoomRequest | null {
   if (body === undefined || body === null) return { kind: 'memory-card' };
   if (!isObject(body)) return null;
+  if (Object.keys(body).some(key => key !== 'kind' && key !== 'pairId')) return null;
   const kindRaw = body.kind ?? 'memory-card';
   if (kindRaw !== 'memory-card') return null;
   if (body.pairId !== undefined) {

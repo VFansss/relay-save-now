@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { startServer } from '../src/bun/server';
 import { mapServerConfig, type RawServerConfig } from '../src/core/config';
 import { monitorGate } from '../src/core/monitor-api';
+import { Monitor } from '../src/core/monitor';
 import {
   normalizeRoomCode,
   pairCodeFromId,
@@ -12,6 +14,7 @@ import {
   RELAY_VERSION,
 } from '../src/core/protocol';
 import { Room, type ConnInfo, type RoomPort, type RoomReport, type RoomState, type Socket } from '../src/core/room';
+import { testProtocols, testTicket, TEST_TICKET_SECRET } from './tickets';
 
 const rawCfg = JSON.parse(readFileSync(resolve(import.meta.dir, '../config/legacy.json'), 'utf8')) as RawServerConfig;
 const baseCfg = mapServerConfig(rawCfg);
@@ -30,6 +33,7 @@ class FakeSocket implements Socket {
 function makeRoomState(kind: 'memory-card' | 'adhoc', now = 1_000_000): RoomState {
   return {
     code: 'K7M4QP',
+    scope: { apiVersion: 'v1', gameId: 'hell2k' },
     kind,
     hostKey: 'hostsecret',
     createdAt: now,
@@ -68,7 +72,26 @@ describe('protocol and room code validation', () => {
 });
 
 describe('Room state machine security limits', () => {
-  test('reports unflushed UTF-8 bytes once after restoring a room', () => {
+  test('applies the registered game cap before reserving global bytes', async () => {
+    const now = 1_000_000;
+    const state: RoomState = { ...makeRoomState('memory-card', now), scope: { apiVersion: 'v1', gameId: 'bdu2k5' } };
+    let reserved = 0;
+    const room = Room.open(state, baseCfg, {
+      now: () => now,
+      reserveBytes: bytes => { reserved += bytes; return true; },
+      report: () => {}, save: () => {}, tag: () => {}, ended: () => {},
+    });
+    const host = new FakeSocket();
+    const guest = new FakeSocket();
+    room.connect(host, state.hostKey, RELAY_VERSION);
+    room.connect(guest, null, RELAY_VERSION);
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: 'x'.repeat(16_384) }));
+    expect(guest.sent).toHaveLength(2);
+    expect(guest.closed?.reason).toBe('limit');
+    expect(reserved).toBe(0);
+  });
+
+  test('reports unflushed UTF-8 bytes once after restoring a room', async () => {
     const now = 1_000_000;
     const scope = { apiVersion: 'v1', gameId: 'hell2k' } as const;
     let state: RoomState = { ...makeRoomState('memory-card', now), scope, reportedBytes: 0 };
@@ -76,6 +99,7 @@ describe('Room state machine security limits', () => {
     const connections = new Map<Socket, ConnInfo>();
     const port: RoomPort = {
       now: () => now,
+      reserveBytes: () => true,
       report: report => reports.push(report),
       save: saved => { state = saved; },
       tag: (socket, info) => { connections.set(socket, info); },
@@ -86,7 +110,7 @@ describe('Room state machine security limits', () => {
     const guest = new FakeSocket();
     room.connect(host, state.hostKey, RELAY_VERSION);
     room.connect(guest, null, RELAY_VERSION);
-    room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: '測定' }));
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: '測定' }));
 
     const restored = new Room(state, baseCfg, port, [...connections]);
     expect(restored.pending).toBe(true);
@@ -96,12 +120,13 @@ describe('Room state machine security limits', () => {
     expect(reports.at(-1)?.counts.bytes).toBe(0);
   });
 
-  test('memory-card enforces 1 guest max and rejects public lobby listings', () => {
+  test('memory-card enforces 1 guest max and rejects public lobby listings', async () => {
     let now = 1_000_000;
     const reports: RoomReport[] = [];
     let ended = false;
     const room = Room.open(makeRoomState('memory-card', now), baseCfg, {
       now: () => now,
+      reserveBytes: () => true,
       report: r => reports.push(r),
       save: () => {},
       tag: () => {},
@@ -122,7 +147,7 @@ describe('Room state machine security limits', () => {
     expect(g2.closed?.reason).toBe('full');
 
     // Attempting to list a memory-card room publicly closes the room as bad_frame.
-    room.message(
+    await room.message(
       host,
       JSON.stringify({
         r: 'list',
@@ -133,7 +158,7 @@ describe('Room state machine security limits', () => {
     expect(host.closed?.reason).toBe('bad_frame');
   });
 
-  test('memory-card enforces session byte cap to block bulk tunneling', () => {
+  test('memory-card enforces session byte cap to block bulk tunneling', async () => {
     const tightCfg = mapServerConfig({
       ...rawCfg,
       limits: {
@@ -145,6 +170,7 @@ describe('Room state machine security limits', () => {
     let ended = false;
     const room = Room.open(makeRoomState('memory-card', now), tightCfg, {
       now: () => now,
+      reserveBytes: () => true,
       report: () => {},
       save: () => {},
       tag: () => {},
@@ -159,10 +185,10 @@ describe('Room state machine security limits', () => {
     room.connect(guest, null, RELAY_VERSION);
 
     const chunk = 'A'.repeat(2500);
-    room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: chunk }));
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: chunk }));
     expect(ended).toBe(false);
     // Second 2.5 KB chunk pushes relayed total past 4 KB session cap.
-    room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: chunk }));
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: chunk }));
     expect(ended).toBe(true);
     expect(host.closed?.reason).toBe('limit');
   });
@@ -172,6 +198,7 @@ describe('Room state machine security limits', () => {
     let ended = false;
     const room = Room.open(makeRoomState('memory-card', now), baseCfg, {
       now: () => now,
+      reserveBytes: () => true,
       report: () => {},
       save: () => {},
       tag: () => {},
@@ -198,10 +225,32 @@ describe('Room state machine security limits', () => {
   });
 });
 
+test('enforces the rolling byte cap and the separate UTC daily cap across monitor instances', () => {
+  const db = new Database(':memory:');
+  try {
+    let now = Date.UTC(2026, 11, 25, 12);
+    const sql = { exec: (text: string, ...params: (number | string | null)[]) =>
+      db.query(text).all(...params) as Record<string, unknown>[] };
+    const monitor = new Monitor(sql, baseCfg.monitor, () => now);
+    const rolling = 32 * 1024 * 1024;
+    for (let i = 0; i < 16; i++) {
+      expect(monitor.reserveRelayBytes(rolling)).toBe(true);
+      expect(monitor.reserveRelayBytes(1)).toBe(false);
+      now += 301_000;
+    }
+    const restarted = new Monitor(sql, baseCfg.monitor, () => now);
+    expect(restarted.reserveRelayBytes(1)).toBe(false);
+    now = Date.UTC(2026, 11, 26);
+    expect(restarted.reserveRelayBytes(1)).toBe(true);
+  } finally {
+    db.close();
+  }
+});
+
 async function openWs(url: string): Promise<{ ws: WebSocket; next: () => Promise<Record<string, unknown>> }> {
   const queue: Record<string, unknown>[] = [];
   const waiters: ((msg: Record<string, unknown>) => void)[] = [];
-  const ws = new WebSocket(url);
+  const ws = new WebSocket(url, await testProtocols(url));
   ws.onmessage = ev => {
     const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
     const w = waiters.shift();
@@ -228,35 +277,48 @@ async function openWs(url: string): Promise<{ ws: WebSocket; next: () => Promise
 }
 
 describe('Bun server end-to-end', () => {
+  test('keeps room creation closed until a signing secret is configured', async () => {
+    const srv = startServer({ config: baseCfg, port: 0 });
+    try {
+      expect((await fetch(`${srv.url}/v1/games/hell2k/health`)).status).toBe(200);
+      expect((await fetch(`${srv.url}/v1/games/hell2k/rooms`, { method: 'POST' })).status).toBe(503);
+    } finally {
+      await srv.close();
+    }
+  });
+
   test('Memory Card relay, paired rendezvous, and monitor', async () => {
-    const srv = startServer({ config: baseCfg, port: 0, monitorToken: 'test-token-123', tickMs: 100 });
-    const wsBase = srv.url.replace(/^http/, 'ws');
+    const srv = startServer({ config: baseCfg, port: 0, monitorToken: 'test-token-123', relayTicketSecret: TEST_TICKET_SECRET, tickMs: 100 });
+    const base = `${srv.url}/v1/games/hell2k`;
+    const wsBase = base.replace(/^http/, 'ws');
+    const post = async (body: string, ticket?: string) => fetch(`${base}/rooms`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ticket ?? await testTicket('hell2k', { op: 'create' })}` },
+      body,
+    });
     try {
       // 1. Health and route scope
-      const health = await fetch(`${srv.url}/health`);
+      const health = await fetch(`${base}/health`);
       expect(health.status).toBe(200);
       expect(await health.json()).toEqual({ ok: true, service: 'hell2k-server', relayVersion: 1 });
-      expect((await fetch(`${srv.url}/v1/health`)).status).toBe(200);
+      expect((await fetch(`${srv.url}/v1/health`)).status).toBe(404);
       expect((await fetch(`${srv.url}/v2/health`)).status).toBe(404);
 
       expect((await fetch(`${srv.url}/api/health`)).status).toBe(404);
 
       // 2. Short-code Memory Card room
-      const created = (await (
-        await fetch(`${srv.url}/rooms`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: 'memory-card' }),
-        })
-      ).json()) as { code: string; kind: string; role: string; hostKey: string };
+      const ticket = await testTicket('hell2k', { op: 'create' });
+      const created = await (await post('{"kind":"memory-card"}', ticket)).json() as { code: string; kind: string; role: string; hostKey: string };
       expect(created.code.length).toBe(6);
       expect(created.kind).toBe('memory-card');
       expect(created.role).toBe('host');
+      expect((await post('{}', ticket)).status).toBe(401);
+      expect((await post(' '.repeat(1025))).status).toBe(413);
 
       const host = await openWs(`${wsBase}/rooms/${created.code}?v=1&key=${created.hostKey}`);
       expect(await host.next()).toMatchObject({ r: 'hello', kind: 'memory-card', role: 'host' });
 
-      const guest = await openWs(`${wsBase}/v1/rooms/${created.code}`);
+      const guest = await openWs(`${wsBase}/rooms/${created.code}`);
       expect(await guest.next()).toMatchObject({ r: 'hello', kind: 'memory-card', role: 'guest', link: 'g1' });
       expect(await host.next()).toEqual({ r: 'join', link: 'g1' });
 
@@ -269,39 +331,25 @@ describe('Bun server end-to-end', () => {
 
       // 3. Paired symmetric rendezvous (first device gets host, second gets guest)
       const pairId = '0123456789abcdef0123456789abcdef';
-      const p1 = (await (
-        await fetch(`${srv.url}/v1/rooms`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: 'memory-card', pairId }),
-        })
-      ).json()) as { code: string; role: string; hostKey?: string };
+      const p1 = await (await post(JSON.stringify({ kind: 'memory-card', pairId }))).json() as { code: string; role: string; hostKey?: string };
       expect(p1.role).toBe('host');
       expect(p1.code).toBe(`P${pairId}`);
 
-      const p2 = (await (
-        await fetch(`${srv.url}/rooms`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ kind: 'memory-card', pairId }),
-        })
-      ).json()) as { code: string; role: string; hostKey?: string };
+      const p2 = await (await post(JSON.stringify({ kind: 'memory-card', pairId }))).json() as { code: string; role: string; hostKey?: string };
       expect(p2.role).toBe('guest');
       expect(p2.hostKey).toBeUndefined();
 
       // Ad-Hoc and lobby routes are outside the save relay.
-      const adhoc = await fetch(`${srv.url}/rooms`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'adhoc' }),
-      });
+      const adhoc = await post('{"kind":"adhoc"}');
       expect(adhoc.status).toBe(400);
       expect((await fetch(`${srv.url}/lobbies`)).status).toBe(404);
 
       // 5. Monitor dashboard & APIs
       expect((await fetch(`${srv.url}/monitor/api/live`)).status).toBe(401);
       const auth = { Authorization: 'Bearer test-token-123' };
-      await fetch(`${srv.url}/v1/games/bdu2k5/health`);
+      await fetch(`${srv.url}/v1/games/bdu2k5/rooms`, {
+        method: 'POST', headers: { Authorization: `Bearer ${await testTicket('bdu2k5', { op: 'create' })}` },
+      });
       const live = (await (await fetch(`${srv.url}/monitor/api/live`, { headers: auth })).json()) as {
         memoryCardRooms: number;
         requestsToday: number;

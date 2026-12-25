@@ -1,9 +1,9 @@
 // Ephemeral two-device Memory Card Sync room.
 
-import type { KindLimits, RoomKind, ServerConfig } from './config';
+import { gamePolicy, type KindLimits, type RoomKind, type ServerConfig } from './config';
 import { noCounts, type Counts, type MonitorEvent, type MonitorEventKind, type RoomLive, type RoomReport } from './events';
 import { Bucket, type LimitKind } from './limits';
-import { LEGACY_SCOPE, parseGuestFrame, parseHostFrame, roomId, type CloseReason, type LinkPath, type RelayScope, type ServerFrame } from './protocol';
+import { parseGuestFrame, parseHostFrame, roomId, type CloseReason, type LinkPath, type RelayScope, type ServerFrame } from './protocol';
 
 export type { RoomReport } from './events';
 
@@ -14,13 +14,15 @@ export interface Socket {
 
 export interface RoomState {
   readonly code: string;
-  readonly scope?: RelayScope;
+  readonly scope: RelayScope;
+  readonly allocation?: string;
   readonly kind: RoomKind;
   readonly hostKey: string;
   readonly createdAt: number;
   readonly nextLink: number;
   readonly sessionBytes: number;
   readonly reportedBytes?: number;
+  readonly lastActivity?: number;
   readonly joinAttempts: number;
 }
 
@@ -33,12 +35,12 @@ export interface ConnInfo {
 export interface RoomPort {
   now(): number;
   report(r: RoomReport): void;
+  reserveBytes(bytes: number): boolean | Promise<boolean>;
   save(state: RoomState): void;
   tag(socket: Socket, info: ConnInfo): void;
   ended(): void;
 }
 
-const NORMAL = 1000;
 const POLICY = 1008;
 const STRIKES = 20;
 const encoder = new TextEncoder();
@@ -57,6 +59,9 @@ export class Room {
   private counts: Counts = noCounts();
   private events: MonitorEvent[] = [];
   private over = false;
+  private forwarding = Promise.resolve();
+  private queuedBytes = 0;
+  private queuedFrames = 0;
 
   constructor(
     state: RoomState,
@@ -66,8 +71,14 @@ export class Room {
   ) {
     const now = port.now();
     this.state = state;
-    this.kindLimits = cfg.limits.memoryCard;
-    this.lastActivity = now;
+    const limits = cfg.limits.memoryCard;
+    const game = gamePolicy(state.scope.gameId);
+    this.kindLimits = {
+      ...limits,
+      messageMaxBytes: Math.min(limits.messageMaxBytes, game?.maxMessageBytes ?? 0),
+      sessionMaxBytes: Math.min(limits.sessionMaxBytes, game?.maxSessionBytes ?? 0),
+    };
+    this.lastActivity = state.lastActivity ?? state.createdAt;
     this.lastReport = now;
     for (const [s, info] of sockets) this.conns.set(s, this.conn(info, now));
   }
@@ -98,7 +109,7 @@ export class Room {
   connect(socket: Socket, key: string | null, version: number): void {
     const now = this.port.now();
     this.counts.requests++;
-    if (this.over) return this.refuse(socket, 'not_found');
+    if (this.checkLifetime(now)) return this.refuse(socket, 'not_found');
     if (version !== this.cfg.relayVersion) return this.refuse(socket, 'version');
     const host = this.host;
 
@@ -144,12 +155,12 @@ export class Room {
     this.event('guest_join', this.state.kind);
   }
 
-  message(socket: Socket, text: string): void {
+  async message(socket: Socket, text: string | null): Promise<void> {
     const now = this.port.now();
     const c = this.conns.get(socket);
     this.counts.requests++;
-    if (!c || this.over) return;
-    this.lastActivity = now;
+    if (!c || this.checkLifetime(now)) return;
+    if (text === null) return this.drop(socket, 'bad_frame');
 
     if (encoder.encode(text).byteLength > this.kindLimits.messageMaxBytes) {
       this.limit('size');
@@ -161,8 +172,9 @@ export class Room {
       return;
     }
 
-    if (c.role === 'host') this.fromHost(socket, text);
-    else this.fromGuest(socket, c, text);
+    this.touch(now);
+    if (c.role === 'host') await this.fromHost(socket, text);
+    else await this.fromGuest(socket, c, text);
 
     if (!this.over && now - this.lastReport >= this.cfg.monitor.reportMs) this.flush();
   }
@@ -178,11 +190,23 @@ export class Room {
   }
 
   tick(): void {
-    if (this.over) return;
     const now = this.port.now();
-    if (now - this.state.createdAt >= this.kindLimits.roomMaxMs) return this.end('expired');
-    if (now - this.lastActivity >= this.kindLimits.roomIdleMs) return this.end('idle');
+    if (this.checkLifetime(now)) return;
     if (now - this.lastReport >= this.cfg.monitor.reportMs) this.flush();
+  }
+
+  private checkLifetime(now: number): boolean {
+    if (!gamePolicy(this.state.scope.gameId)) this.end('not_found');
+    else if (now - this.state.createdAt >= this.kindLimits.roomMaxMs) this.end('expired');
+    else if (now - this.lastActivity >= this.kindLimits.roomIdleMs) this.end('idle');
+    return this.over;
+  }
+
+  private touch(now: number): void {
+    if (now === this.lastActivity) return;
+    this.lastActivity = now;
+    this.state = { ...this.state, lastActivity: now };
+    this.port.save(this.state);
   }
 
   nextTick(): number {
@@ -203,7 +227,8 @@ export class Room {
     const now = this.port.now();
     this.port.report({
       room: roomId(this.state.code, this.state.scope),
-      scope: this.state.scope ?? LEGACY_SCOPE,
+      allocation: this.state.allocation,
+      scope: this.state.scope,
       at: now,
       counts: { ...this.counts, bytes: this.unreportedBytes },
       events: this.events,
@@ -230,72 +255,75 @@ export class Room {
     return false;
   }
 
-  private fromHost(socket: Socket, text: string): void {
+  private async fromHost(socket: Socket, text: string): Promise<void> {
     const f = parseHostFrame(text);
-    if (!f) {
+    if (!f || (f.r !== 'm' && (f.r !== 'note' || f.kind !== 'mc_transfer'))) {
       this.event('error', 'bad_frame');
       return this.drop(socket, 'bad_frame');
     }
     if (f.r === 'note') {
       return this.event(f.kind, f.players === undefined ? this.state.kind : String(f.players));
     }
-    if (f.r === 'list') {
-      this.event('error', 'bad_frame');
-      return this.drop(socket, 'bad_frame');
-    }
     const target = this.guest(f.link);
     if (!target) return;
-    const [gs, gc] = target;
-    switch (f.r) {
-      case 'm':
-        return this.relay(gs, { r: 'm', m: f.m });
-      case 'sig':
-        return this.relay(gs, { r: 'sig', s: f.s });
-      case 'direct':
-        return this.relay(gs, { r: 'direct' });
-      case 'drop':
-        gs.close(NORMAL, 'dropped');
-        return this.disconnect(gs);
-      case 'path':
-        return this.setPath(gs, gc, f.path);
-    }
+    return this.relay(target[0], { r: 'm', m: f.m });
   }
 
-  private fromGuest(socket: Socket, c: Conn, text: string): void {
+  private async fromGuest(socket: Socket, c: Conn, text: string): Promise<void> {
     const f = parseGuestFrame(text);
-    if (!f) {
+    if (!f || f.r !== 'm') {
       this.event('error', 'bad_frame');
       return this.drop(socket, 'bad_frame');
     }
     const host = this.host;
     if (!host) return;
     const link = c.link!;
-    if (f.r === 'm') this.relay(host, { r: 'm', link, m: f.m });
-    else if (f.r === 'sig') this.relay(host, { r: 'sig', link, s: f.s });
-    else this.relay(host, { r: 'direct', link });
+    return this.relay(host, { r: 'm', link, m: f.m });
   }
 
-  private setPath(socket: Socket, c: Conn, path: LinkPath): void {
-    if (c.path === path) return;
-    const was = c.path;
-    const next = { ...c, path };
-    this.conns.set(socket, next);
-    this.port.tag(socket, { role: next.role, link: next.link, path });
-    this.event(path === 'direct' ? 'path_direct' : was === 'direct' ? 'path_fallback' : 'path_relay');
-  }
-
-  private relay(to: Socket, frame: ServerFrame): void {
+  private async relay(to: Socket, frame: ServerFrame): Promise<void> {
     const text = JSON.stringify(frame);
-    const nextBytes = this.state.sessionBytes + encoder.encode(text).byteLength;
-    if (nextBytes > this.kindLimits.sessionMaxBytes) {
+    const bytes = encoder.encode(text).byteLength;
+    if (bytes > this.kindLimits.messageMaxBytes) {
+      this.limit('size');
+      return this.end('limit');
+    }
+    if (this.state.sessionBytes + this.queuedBytes + bytes > this.kindLimits.sessionMaxBytes) {
       this.limit('session_bytes');
       this.end('limit');
       return;
     }
-    this.state = { ...this.state, reportedBytes: this.state.reportedBytes ?? this.state.sessionBytes, sessionBytes: nextBytes };
-    this.port.save(this.state);
-    this.counts.relayed++;
-    to.send(text);
+    if (this.queuedFrames >= this.kindLimits.burst * 2) {
+      this.limit('rate');
+      return this.end('limit');
+    }
+    this.queuedBytes += bytes;
+    this.queuedFrames++;
+    this.forwarding = this.forwarding.then(async () => {
+      try {
+        if (this.checkLifetime(this.port.now()) || !this.conns.has(to)) return;
+        if (!await this.port.reserveBytes(bytes)) {
+          this.limit('global_bytes');
+          return this.end('limit');
+        }
+        if (this.checkLifetime(this.port.now()) || !this.conns.has(to)) return;
+        this.state = {
+          ...this.state,
+          reportedBytes: this.state.reportedBytes ?? this.state.sessionBytes,
+          sessionBytes: this.state.sessionBytes + bytes,
+        };
+        this.port.save(this.state);
+        this.counts.relayed++;
+        to.send(text);
+      } catch {
+        this.event('error', 'budget_unavailable');
+        this.end('busy');
+      } finally {
+        this.queuedBytes -= bytes;
+        this.queuedFrames--;
+      }
+    });
+    await this.forwarding;
   }
 
   private end(reason: CloseReason): void {
@@ -309,6 +337,7 @@ export class Room {
   }
 
   private add(socket: Socket, info: ConnInfo, now: number): void {
+    this.touch(now);
     this.conns.set(socket, this.conn(info, now));
     this.port.tag(socket, info);
   }

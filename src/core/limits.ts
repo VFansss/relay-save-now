@@ -10,6 +10,7 @@ export type LimitKind =
   | 'rate'
   | 'size'
   | 'session_bytes'
+  | 'global_bytes'
   | 'join_attempts'
   | 'guests'
   | 'daily';
@@ -43,22 +44,28 @@ export class Gate {
   private readonly rooms = new SlidingWindow(HOUR);
   private readonly connections = new SlidingWindow(MINUTE);
   private readonly open = new Map<string, number>();
-  private readonly owners = new Map<string, string>();
+  private readonly owners = new Map<string, { ip: string; expiresAt: number }>();
 
   constructor(private readonly limits: NetworkLimits) {}
 
   room(ip: string, code: string, now: number): LimitKind | null {
     if (this.rooms.count(ip, now) >= this.limits.roomsPerIpPerHour) return 'rooms_per_hour';
+    if ((this.open.get(ip) ?? 0) >= this.limits.openRoomsPerIp) {
+      for (const [id, owner] of this.owners) {
+        if (owner.ip === ip && owner.expiresAt <= now) this.roomClosed(id);
+      }
+    }
     if ((this.open.get(ip) ?? 0) >= this.limits.openRoomsPerIp) return 'open_rooms';
     this.rooms.add(ip, now);
     this.open.set(ip, (this.open.get(ip) ?? 0) + 1);
-    this.owners.set(code, ip);
+    this.owners.set(code, { ip, expiresAt: now + this.limits.memoryCard.roomMaxMs });
     return null;
   }
 
   roomClosed(code: string): void {
-    const ip = this.owners.get(code);
-    if (ip === undefined) return;
+    const owner = this.owners.get(code);
+    if (!owner) return;
+    const { ip } = owner;
     this.owners.delete(code);
     const n = (this.open.get(ip) ?? 0) - 1;
     if (n > 0) this.open.set(ip, n);
@@ -74,6 +81,7 @@ export class Gate {
   sweep(now: number): void {
     this.rooms.sweep(now);
     this.connections.sweep(now);
+    for (const [id, owner] of this.owners) if (owner.expiresAt <= now) this.roomClosed(id);
   }
 }
 

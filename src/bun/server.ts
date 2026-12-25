@@ -2,12 +2,13 @@
 
 import { Database } from 'bun:sqlite';
 import type { Server, ServerWebSocket } from 'bun';
+import { relayReady, RELAY_SUBPROTOCOL, verifyRelayTicket } from '../core/access';
 import type { ServerConfig } from '../core/config';
-import { CORS, HEALTH, relayRoute, roomAnswer, roomPath } from '../core/http';
+import { CORS, HEALTH, readRoomRequest, relayRoute, roomAnswer, roomPath } from '../core/http';
 import { Hub } from '../core/hub';
 import { Monitor, type Sql } from '../core/monitor';
 import { monitorRequest, type ApiAnswer } from '../core/monitor-api';
-import { parseCreateRoomBody, roomId, type CloseReason } from '../core/protocol';
+import { roomId, type CloseReason } from '../core/protocol';
 import { Room, type RoomPort, type Socket } from '../core/room';
 
 export interface BunServerOptions {
@@ -16,6 +17,7 @@ export interface BunServerOptions {
   readonly host?: string;
   readonly dbPath?: string;
   readonly monitorToken?: string;
+  readonly relayTicketSecret?: string;
   readonly trustProxy?: boolean;
   readonly tickMs?: number;
   readonly now?: () => number;
@@ -31,21 +33,10 @@ interface Conn {
   readonly code: string;
   readonly key: string | null;
   readonly version: number;
-  readonly refused?: CloseReason;
   socket?: Socket;
 }
 
 const SWEEP_MS = 60_000;
-
-async function parseOptionalJson(req: Request): Promise<{ ok: true; value: unknown } | { ok: false }> {
-  const text = await req.text();
-  if (!text.trim()) return { ok: true, value: undefined };
-  try {
-    return { ok: true, value: JSON.parse(text) };
-  } catch {
-    return { ok: false };
-  }
-}
 
 export function startServer(o: BunServerOptions): RunningServer {
   const cfg = o.config;
@@ -65,6 +56,7 @@ export function startServer(o: BunServerOptions): RunningServer {
 
   const port = (code: string): RoomPort => ({
     now,
+    reserveBytes: bytes => monitor.reserveRelayBytes(bytes),
     report: r => hub.report(r),
     save: () => {},
     tag: () => {},
@@ -102,15 +94,32 @@ export function startServer(o: BunServerOptions): RunningServer {
     async fetch(req, srv) {
       const url = new URL(req.url);
       const relay = relayRoute(url);
+      if (!relay) {
+        const answer = req.method === 'GET'
+          ? monitorRequest(url.pathname, n => url.searchParams.get(n), req.headers.get('authorization'), () => monitor, o.monitorToken)
+          : null;
+        return respond(answer ?? { status: 404, type: 'application/json', body: '{"error":"not_found"}' });
+      }
       if (req.method === 'OPTIONS') return respond({ status: 204, type: 'text/plain', body: '' });
-      if (!relay) return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
 
-      if (req.method === 'POST' && relay.path === '/rooms') {
+      const create = req.method === 'POST' && relay.path === '/rooms';
+      const code = req.method === 'GET' && req.headers.get('upgrade')?.toLowerCase() === 'websocket'
+        ? roomPath(relay.path) : null;
+      if (create || code) {
+        if (!relayReady(o.relayTicketSecret)) {
+          return respond({ status: 503, type: 'application/json', body: '{"error":"relay_unavailable"}' });
+        }
+        const ticket = await verifyRelayTicket(req, o.relayTicketSecret, relay.scope,
+          code ? { op: 'join', room: code, role: url.searchParams.has('key') ? 'host' : 'guest' } : { op: 'create' });
+        if (!ticket || !monitor.consumeTicket(ticket)) {
+          return respond({ status: 401, type: 'application/json', body: '{"error":"ticket"}' });
+        }
         monitor.addRelayUsage(relay.scope, 1, 0);
-        const parsed = await parseOptionalJson(req);
-        if (!parsed.ok) return respond({ status: 400, type: 'application/json', body: '{"error":"bad_json"}' });
-        const body = parseCreateRoomBody(parsed.value);
-        if (!body) return respond({ status: 400, type: 'application/json', body: '{"error":"bad_request"}' });
+      }
+
+      if (create) {
+        const body = await readRoomRequest(req);
+        if ('status' in body) return respond(body);
 
         // Atomic symmetric rendezvous for already-paired Memory Card devices:
         // if the peer's room is already open, join as guest instead of failing.
@@ -131,47 +140,32 @@ export function startServer(o: BunServerOptions): RunningServer {
       }
 
       if (req.method === 'GET' && relay.path === '/health') {
-        monitor.addRelayUsage(relay.scope, 1, 0);
         return respond(HEALTH);
       }
 
-      const code = roomPath(relay.path);
-      if (code && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
-        monitor.addRelayUsage(relay.scope, 1, 0);
-        const limited = hub.connect(ipOf(req, srv));
+      if (code) {
+        if (hub.connect(ipOf(req, srv))) return respond({ status: 429, type: 'application/json', body: '{"refused":"limit"}' });
         const data: Conn = {
           code: roomId(code, relay.scope),
           key: url.searchParams.get('key'),
           version: relay.version,
-          ...(limited ? { refused: 'limit' as const } : {}),
         };
-        return srv.upgrade(req, { data })
+        return srv.upgrade(req, { data, headers: { 'Sec-WebSocket-Protocol': RELAY_SUBPROTOCOL } })
           ? undefined
           : respond({ status: 400, type: 'text/plain', body: 'upgrade' });
       }
 
-      const answer =
-        req.method === 'GET'
-          ? monitorRequest(
-              url.pathname,
-              n => url.searchParams.get(n),
-              req.headers.get('authorization'),
-              () => monitor,
-              o.monitorToken,
-            )
-          : null;
-      return respond(answer ?? { status: 404, type: 'application/json', body: '{"error":"not_found"}' });
+      return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
     },
     websocket: {
       maxPayloadLength: cfg.limits.memoryCard.messageMaxBytes + 2048,
       open(ws) {
-        if (ws.data.refused) return refuse(ws, ws.data.refused);
         const room = rooms.get(ws.data.code);
         if (!room) return refuse(ws, 'not_found');
         room.connect(socketOf(ws), ws.data.key, ws.data.version);
       },
-      message(ws, message) {
-        if (typeof message === 'string') rooms.get(ws.data.code)?.message(socketOf(ws), message);
+      async message(ws, message) {
+        await rooms.get(ws.data.code)?.message(socketOf(ws), typeof message === 'string' ? message : null);
       },
       close(ws) {
         rooms.get(ws.data.code)?.disconnect(socketOf(ws));

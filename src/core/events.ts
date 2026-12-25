@@ -39,6 +39,7 @@ export interface RoomLive {
 
 export interface RoomReport {
   readonly room: string;
+  readonly allocation?: string;
   readonly scope: RelayScope;
   readonly at: number;
   readonly counts: Counts;

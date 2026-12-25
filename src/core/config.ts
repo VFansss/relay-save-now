@@ -1,5 +1,21 @@
 // Memory Card Sync configuration mapped into runtime units (ms, bytes).
 
+import relayConfig from '../../config/relay.json';
+
+interface GamePolicy {
+  readonly enabled: boolean;
+  readonly maxMessageBytes: number;
+  readonly maxSessionBytes: number;
+}
+
+const games: Readonly<Record<string, GamePolicy>> = relayConfig.games;
+export const relayByteBudgets = relayConfig.global.relayByteBudgets;
+
+export function gamePolicy(gameId: string): GamePolicy | undefined {
+  const game = Object.hasOwn(games, gameId) ? games[gameId] : undefined;
+  return game?.enabled ? game : undefined;
+}
+
 export type RoomKind = 'memory-card' | 'adhoc';
 
 export interface KindLimits {

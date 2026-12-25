@@ -1,10 +1,9 @@
 // Shared HTTP formatting helpers for both Bun and Cloudflare adapters.
 
-import type { RoomKind } from './config';
+import { gamePolicy, type RoomKind } from './config';
 import type { LimitKind } from './limits';
 import type { ApiAnswer } from './monitor-api';
-import relayConfig from '../../config/relay.json';
-import { LEGACY_SCOPE, normalizeRoomCode, RELAY_VERSION, type RelayScope } from './protocol';
+import { normalizeRoomCode, parseCreateRoomBody, RELAY_VERSION, type RelayScope } from './protocol';
 
 export const CORS: Readonly<Record<string, string>> = {
   'Access-Control-Allow-Origin': '*',
@@ -43,26 +42,45 @@ export function roomAnswer(r: RoomCreatedPayload | { refused: LimitKind }): ApiA
 }
 
 export function relayRoute(url: URL): { path: string; version: number; scope: RelayScope } | null {
-  const apiVersion = 'v1';
-  const prefix = `/${apiVersion}`;
-  const versioned = url.pathname.startsWith(`${prefix}/`);
+  const scoped = /^\/v1\/games\/([a-z0-9][a-z0-9-]*)(\/.*)$/.exec(url.pathname);
+  const gameId = scoped?.[1];
+  const path = scoped?.[2];
+  if (!gameId || !path || !gamePolicy(gameId)) return null;
   const queryVersion = url.searchParams.get('v');
-  let path = versioned ? url.pathname.slice(prefix.length) : url.pathname;
-  let scope: RelayScope = versioned ? { apiVersion, gameId: null } : LEGACY_SCOPE;
-  if (versioned && path.startsWith('/games/')) {
-    const scoped = /^\/games\/([a-z0-9][a-z0-9-]*)(\/.*)$/.exec(path);
-    const gameId = scoped?.[1];
-    const gamePath = scoped?.[2];
-    const games: Readonly<Record<string, { enabled: boolean }>> = relayConfig.games;
-    if (!gameId || !gamePath || !Object.hasOwn(games, gameId) || !games[gameId]?.enabled) return null;
-    path = gamePath;
-    scope = { apiVersion, gameId };
-  }
+  if (queryVersion !== null && queryVersion !== String(RELAY_VERSION)) return null;
   return {
     path,
-    version: versioned && queryVersion === null ? RELAY_VERSION : Number(queryVersion),
-    scope,
+    version: RELAY_VERSION,
+    scope: { apiVersion: 'v1', gameId },
   };
+}
+
+const MAX_CREATE_BODY_BYTES = 1024;
+
+export async function readRoomRequest(request: Request): Promise<NonNullable<ReturnType<typeof parseCreateRoomBody>> | ApiAnswer> {
+  const body = request.body;
+  if (!body) return { kind: 'memory-card' };
+  const reader = body.getReader();
+  const bytes = new Uint8Array(MAX_CREATE_BODY_BYTES);
+  let length = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (length + value.byteLength > bytes.byteLength) {
+        void reader.cancel().catch(() => undefined);
+        return json(413, { error: 'body_too_large' });
+      }
+      bytes.set(value, length);
+      length += value.byteLength;
+    }
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
+    return parseCreateRoomBody(text.trim() ? JSON.parse(text) : undefined) ?? json(400, { error: 'bad_request' });
+  } catch {
+    return json(400, { error: 'bad_json' });
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 /** Extracts and validates room code from `/rooms/<code>`, or returns null. */

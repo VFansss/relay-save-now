@@ -7,8 +7,8 @@ Run the relay as a standalone service. Game repositories use the relay URL and
 the API contract as a reference.
 
 - [HTTP API v1](openapi.yaml) and [WebSocket v1](docs/websocket-v1.md)
-- [Active relay limits](config/legacy.json)
-- [Scope](SCOPE.md) and [draft game-scoped API](docs/openapi-next.yaml)
+- [Access tickets](docs/relay-tickets.md) and [game and service limits](config/relay.json)
+- [Scope](SCOPE.md)
 - [Source attribution](docs/attribution.md)
 - [AGPL-3.0-only license](LICENSE)
 
@@ -16,8 +16,8 @@ the API contract as a reference.
 
 With Node.js 24, run `npm ci` and `npm run dev:cloudflare`. Alternatively,
 run `bun src/bun/main.ts` with Bun 1.4.5 or later. Both listen on port 8787 by
-default. Existing clients can use `http://127.0.0.1:8787`. New integrations
-use `http://127.0.0.1:8787/v1/games/{gameId}` as the API base URL.
+default. Use `http://127.0.0.1:8787/v1/games/{gameId}` as the base URL.
+Room creation and joins need a signing secret and tickets from a trusted issuer.
 
 Use `npm run test:cloudflare` for the Worker integration test and `bun test`
 for the Bun relay tests. Keep HTTP changes in `openapi.yaml` and WebSocket
@@ -39,9 +39,7 @@ See [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/co
 and [Access token validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
 
 The monitor groups relay requests and forwarded UTF-8 WebSocket bytes by API
-version and game. Unscoped requests are unattributed, with a separate row for
-legacy URLs. The game ID identifies the selected namespace. Forwarded bytes
-are attributed to the room and aggregated without recording the payload.
+version and registered game. It aggregates size without storing the payload.
 
 ## Environment variables
 
@@ -53,10 +51,11 @@ For local development, use a gitignored `.dev.vars` file for Worker secrets.
 | ---: | --- | --- | --- | --- |
 | 1 | `CLOUDFLARE_ACCOUNT_ID` | GitHub variable | Deploy | Target Cloudflare account ID |
 | 2 | `CLOUDFLARE_API_TOKEN` | GitHub secret | Deploy | **Edit Cloudflare Workers** token scoped to the target account and any managed zones |
-| 3 | `MONITOR_TOKEN` | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
-| 4 | `RELAY_DB` | Local Bun environment | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
-| 5 | `RELAY_CONFIG` | Local Bun environment | Optional config override | Defaults to `config/legacy.json` |
-| 6 | `HOST`, `PORT` | Local Bun environment | Optional listen address | Defaults to `127.0.0.1:8787` |
-| 7 | `TRUST_PROXY`, `TICK_MS` | Local Bun environment | Optional runtime tuning | Trust proxy headers only behind a trusted proxy. `TICK_MS` overrides the room timer interval. |
-| 8 | `TELEGRAM_BOT_TOKEN` | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
-| 9 | `TELEGRAM_CHAT_ID` | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
+| 3 | `RELAY_TICKET_SECRET` | Worker secret or local Bun environment | Room creation and joins | Random secret of at least 32 bytes shared with the ticket issuer |
+| 4 | `MONITOR_TOKEN` | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
+| 5 | `RELAY_DB` | Local Bun environment | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
+| 6 | `RELAY_CONFIG` | Local Bun environment | Optional config override | Defaults to `config/legacy.json` |
+| 7 | `HOST`, `PORT` | Local Bun environment | Optional listen address | Defaults to `127.0.0.1:8787` |
+| 8 | `TRUST_PROXY`, `TICK_MS` | Local Bun environment | Optional runtime tuning | Trust proxy headers only behind a trusted proxy. `TICK_MS` overrides the room timer interval. |
+| 9 | `TELEGRAM_BOT_TOKEN` | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
+| 10 | `TELEGRAM_CHAT_ID` | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
