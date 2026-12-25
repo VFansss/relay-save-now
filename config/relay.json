@@ -1,0 +1,25 @@
+﻿{
+  "games": {
+    "bdu2k5": {
+      "enabled": true,
+      "maxMessageBytes": 16384,
+      "maxSessionBytes": 65536
+    },
+    "hell2k": {
+      "enabled": true,
+      "maxMessageBytes": 65536,
+      "maxSessionBytes": 1048576
+    }
+  },
+  "global": {
+    "relayByteBudgets": [
+      { "windowSeconds": 300, "maxBytes": 33554432 },
+      { "windowSeconds": 86400, "maxBytes": 536870912 }
+    ],
+    "edgeRequestsPerIp": {
+      "windowSeconds": 60,
+      "maxRequests": 60,
+      "operations": ["createRoom", "joinRoom"]
+    }
+  }
+}
