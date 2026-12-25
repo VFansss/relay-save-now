@@ -14,8 +14,9 @@ and integrate through HTTP and WebSocket APIs.
 ## Cloudflare deployment
 
 Once the Worker has a root `wrangler.jsonc` and an npm lockfile, set the deploy
-credentials below. Run **Actions → Deploy Cloudflare Worker → Run workflow** on
-`main`. The workflow validates the bundle before publishing it.
+credentials below. Pushes to `main` deploy automatically unless they change
+only Markdown files. Manual runs are available under **Actions → Deploy
+Cloudflare Worker**.
 See the [deployment workflow](.github/workflows/deploy-worker.yml).
 
 ## Monitor and notifications
