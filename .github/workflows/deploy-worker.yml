@@ -7,6 +7,11 @@ on:
     paths-ignore:
       - '**.md'
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify Cloudflare credentials without deploying
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -16,8 +21,28 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  verify-credentials:
+    if: github.ref == 'refs/heads/main' && inputs.verify_only
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: production
+    steps:
+      - name: Verify Workers API access
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [[ ! "$CLOUDFLARE_ACCOUNT_ID" =~ ^[[:xdigit:]]{32}$ || -z "$CLOUDFLARE_API_TOKEN" ]]; then
+            echo '::error::Configure a valid CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN in the GitHub production environment.'
+            exit 1
+          fi
+          curl --silent --show-error --fail --max-time 30 --output /dev/null \
+            --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/workers"
+          echo 'Cloudflare accepted the production token for the Workers API.'
+
   deploy:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.verify_only
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: production
