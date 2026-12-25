@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { startServer } from '../src/bun/server';
 import { mapServerConfig, type RawServerConfig } from '../src/core/config';
 import { monitorGate } from '../src/core/monitor-api';
-import { Monitor } from '../src/core/monitor';
+import { RelayBudget } from '../src/core/relay-budget';
 import {
   normalizeRoomCode,
   pairCodeFromId,
@@ -79,13 +79,13 @@ describe('Room state machine security limits', () => {
     let reserved = 0;
     const room = Room.open(state, baseCfg, {
       now: () => now,
-      reserveBytes: bytes => { reserved += bytes; return true; },
+      reserveBytes: (_networkKey, bytes) => { reserved += bytes; return null; },
       report: () => {}, save: () => {}, tag: () => {}, ended: () => {},
     });
     const host = new FakeSocket();
     const guest = new FakeSocket();
-    room.connect(host, state.hostKey, RELAY_VERSION);
-    room.connect(guest, null, RELAY_VERSION);
+    room.connect(host, state.hostKey, RELAY_VERSION, 'host-ip');
+    room.connect(guest, null, RELAY_VERSION, 'guest-ip');
     await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: 'x'.repeat(16_384) }));
     expect(guest.sent).toHaveLength(2);
     expect(guest.closed?.reason).toBe('limit');
@@ -98,9 +98,10 @@ describe('Room state machine security limits', () => {
     let state: RoomState = { ...makeRoomState('memory-card', now), scope, reportedBytes: 0 };
     const reports: RoomReport[] = [];
     const connections = new Map<Socket, ConnInfo>();
+    const senders: string[] = [];
     const port: RoomPort = {
       now: () => now,
-      reserveBytes: () => true,
+      reserveBytes: networkKey => { senders.push(networkKey); return null; },
       report: report => reports.push(report),
       save: saved => { state = saved; },
       tag: (socket, info) => { connections.set(socket, info); },
@@ -109,8 +110,8 @@ describe('Room state machine security limits', () => {
     const room = Room.open(state, baseCfg, port);
     const host = new FakeSocket();
     const guest = new FakeSocket();
-    room.connect(host, state.hostKey, RELAY_VERSION);
-    room.connect(guest, null, RELAY_VERSION);
+    room.connect(host, state.hostKey, RELAY_VERSION, 'host-ip');
+    room.connect(guest, null, RELAY_VERSION, 'guest-ip');
     const handshake = { t: 'pair_hello', pub: Buffer.alloc(65, 4).toString('base64'), nonce: 'AAAAAAAAAAAAAAAAAAAAAA==', device: '測定' };
     await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: handshake }));
 
@@ -120,6 +121,8 @@ describe('Room state machine security limits', () => {
     expect(reports.at(-1)).toMatchObject({ scope, counts: { bytes: Buffer.byteLength(JSON.stringify(guest.sent.at(-1))) } });
     restored.flush();
     expect(reports.at(-1)?.counts.bytes).toBe(0);
+    await restored.message(guest, JSON.stringify({ r: 'm', m: encryptedFrame() }));
+    expect(senders).toEqual(['host-ip', 'guest-ip']);
   });
 
   test('memory-card enforces 1 guest max and rejects public lobby listings', async () => {
@@ -128,7 +131,7 @@ describe('Room state machine security limits', () => {
     let ended = false;
     const room = Room.open(makeRoomState('memory-card', now), baseCfg, {
       now: () => now,
-      reserveBytes: () => true,
+      reserveBytes: () => null,
       report: r => reports.push(r),
       save: () => {},
       tag: () => {},
@@ -141,9 +144,9 @@ describe('Room state machine security limits', () => {
     const g1 = new FakeSocket();
     const g2 = new FakeSocket();
 
-    room.connect(host, 'hostsecret', RELAY_VERSION);
-    room.connect(g1, null, RELAY_VERSION);
-    room.connect(g2, null, RELAY_VERSION);
+    room.connect(host, 'hostsecret', RELAY_VERSION, 'host-ip');
+    room.connect(g1, null, RELAY_VERSION, 'guest-ip');
+    room.connect(g2, null, RELAY_VERSION, 'other-ip');
 
     expect(g1.sent[0]).toMatchObject({ r: 'hello', kind: 'memory-card', role: 'guest', link: 'g1' });
     expect(g2.closed?.reason).toBe('full');
@@ -172,7 +175,7 @@ describe('Room state machine security limits', () => {
     let ended = false;
     const room = Room.open(makeRoomState('memory-card', now), tightCfg, {
       now: () => now,
-      reserveBytes: () => true,
+      reserveBytes: () => null,
       report: () => {},
       save: () => {},
       tag: () => {},
@@ -183,8 +186,8 @@ describe('Room state machine security limits', () => {
 
     const host = new FakeSocket();
     const guest = new FakeSocket();
-    room.connect(host, 'hostsecret', RELAY_VERSION);
-    room.connect(guest, null, RELAY_VERSION);
+    room.connect(host, 'hostsecret', RELAY_VERSION, 'host-ip');
+    room.connect(guest, null, RELAY_VERSION, 'guest-ip');
 
     const chunk = 'A'.repeat(2500);
     await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: encryptedFrame(chunk) }));
@@ -200,7 +203,7 @@ describe('Room state machine security limits', () => {
     let ended = false;
     const room = Room.open(makeRoomState('memory-card', now), baseCfg, {
       now: () => now,
-      reserveBytes: () => true,
+      reserveBytes: () => null,
       report: () => {},
       save: () => {},
       tag: () => {},
@@ -210,10 +213,10 @@ describe('Room state machine security limits', () => {
     });
 
     const host = new FakeSocket();
-    room.connect(host, 'hostsecret', RELAY_VERSION);
+    room.connect(host, 'hostsecret', RELAY_VERSION, 'host-ip');
     for (let i = 0; i < 4; i++) {
       const attacker = new FakeSocket();
-      room.connect(attacker, 'wrong-key', RELAY_VERSION);
+      room.connect(attacker, 'wrong-key', RELAY_VERSION, 'other-ip');
     }
     expect(ended).toBe(true);
   });
@@ -227,23 +230,37 @@ describe('Room state machine security limits', () => {
   });
 });
 
-test('enforces the rolling byte cap and the separate UTC daily cap across monitor instances', () => {
+test('enforces per-IP and global daily quotas across restarts without a five-minute cap', async () => {
   const db = new Database(':memory:');
   try {
     let now = Date.UTC(2026, 11, 25, 12);
     const sql = { exec: (text: string, ...params: (number | string | null)[]) =>
       db.query(text).all(...params) as Record<string, unknown>[] };
-    const monitor = new Monitor(sql, baseCfg.monitor, () => now);
-    const rolling = 32 * 1024 * 1024;
-    for (let i = 0; i < 16; i++) {
-      expect(monitor.reserveRelayBytes(rolling)).toBe(true);
-      expect(monitor.reserveRelayBytes(1)).toBe(false);
-      now += 301_000;
+    const budget = new RelayBudget(sql, () => now);
+    const perIp = 32 * 1024 * 1024;
+    const ip = '192.0.2.1';
+    const key = await budget.networkKey(ip);
+    expect(budget.reserve(key, perIp)).toBeNull();
+    expect(budget.reserve(key, 1)).toBe('ip_bytes');
+    for (let i = 2; i <= 16; i++) {
+      expect(budget.reserve(await budget.networkKey(`192.0.2.${i}`), perIp)).toBeNull();
     }
-    const restarted = new Monitor(sql, baseCfg.monitor, () => now);
-    expect(restarted.reserveRelayBytes(1)).toBe(false);
+    const restarted = new RelayBudget(sql, () => now);
+    expect(await restarted.networkKey(ip)).toBe(key);
+    expect(restarted.reserve(key, 1)).toBe('ip_bytes');
+    expect(restarted.reserve(await restarted.networkKey('192.0.2.17'), 1)).toBe('global_bytes');
+    expect(sql.exec('SELECT quota_key FROM relay_daily_usage WHERE quota_key = ?', ip)).toEqual([]);
     now = Date.UTC(2026, 11, 26);
-    expect(restarted.reserveRelayBytes(1)).toBe(true);
+    restarted.prune();
+    expect(sql.exec('SELECT quota_key FROM relay_daily_usage')).toEqual([]);
+    expect(restarted.reserve(key, perIp)).toBeNull();
+
+    const tomorrow = Date.UTC(2026, 11, 27);
+    db.run('CREATE TABLE relay_daily_budget (day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)');
+    db.run('INSERT INTO relay_daily_budget (day, bytes) VALUES (?, ?)', [tomorrow, 512 * 1024 * 1024]);
+    now = tomorrow;
+    const migrated = new RelayBudget(sql, () => now);
+    expect(migrated.reserve(key, 1)).toBe('global_bytes');
   } finally {
     db.close();
   }

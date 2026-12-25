@@ -4,6 +4,7 @@ import { gamePolicy, type KindLimits, type RoomKind, type ServerConfig } from '.
 import { noCounts, type Counts, type MonitorEvent, type MonitorEventKind, type RoomLive, type RoomReport } from './events';
 import { Bucket, type LimitKind } from './limits';
 import { parseGuestFrame, parseHostFrame, roomId, validPeerEnvelope, type CloseReason, type LinkPath, type RelayScope, type ServerFrame } from './protocol';
+import type { RelayBudgetLimit } from './relay-budget';
 
 export type { RoomReport } from './events';
 
@@ -30,12 +31,13 @@ export interface ConnInfo {
   readonly role: 'host' | 'guest';
   readonly link: string | null;
   readonly path: LinkPath | null;
+  readonly networkKey: string;
 }
 
 export interface RoomPort {
   now(): number;
   report(r: RoomReport): void;
-  reserveBytes(bytes: number): boolean | Promise<boolean>;
+  reserveBytes(networkKey: string, bytes: number): RelayBudgetLimit | null | Promise<RelayBudgetLimit | null>;
   save(state: RoomState): void;
   tag(socket: Socket, info: ConnInfo): void;
   ended(): void;
@@ -106,7 +108,7 @@ export class Room {
     return [...this.conns].find(([, c]) => c.role === 'host')?.[0] ?? null;
   }
 
-  connect(socket: Socket, key: string | null, version: number): void {
+  connect(socket: Socket, key: string | null, version: number, networkKey: string): void {
     const now = this.port.now();
     this.counts.requests++;
     if (this.checkLifetime(now)) return this.refuse(socket, 'not_found');
@@ -118,7 +120,7 @@ export class Room {
         if (this.bumpJoinAttempts()) return this.refuse(socket, 'limit');
         return this.refuse(socket, 'not_found');
       }
-      this.add(socket, { role: 'host', link: null, path: null }, now);
+      this.add(socket, { role: 'host', link: null, path: null, networkKey }, now);
       this.send(socket, { r: 'hello', v: this.cfg.relayVersion, kind: this.state.kind, role: 'host' });
       this.flush();
       return;
@@ -149,7 +151,7 @@ export class Room {
       joinAttempts: this.state.joinAttempts + 1,
     };
     this.port.save(this.state);
-    this.add(socket, { role: 'guest', link, path: null }, now);
+    this.add(socket, { role: 'guest', link, path: null, networkKey }, now);
     this.send(socket, { r: 'hello', v: this.cfg.relayVersion, kind: this.state.kind, role: 'guest', link });
     this.send(host, { r: 'join', link });
     this.event('guest_join', this.state.kind);
@@ -173,7 +175,7 @@ export class Room {
     }
 
     this.touch(now);
-    if (c.role === 'host') await this.fromHost(socket, text);
+    if (c.role === 'host') await this.fromHost(socket, c, text);
     else await this.fromGuest(socket, c, text);
 
     if (!this.over && now - this.lastReport >= this.cfg.monitor.reportMs) this.flush();
@@ -255,13 +257,13 @@ export class Room {
     return false;
   }
 
-  private async fromHost(socket: Socket, text: string): Promise<void> {
+  private async fromHost(socket: Socket, c: Conn, text: string): Promise<void> {
     const f = parseHostFrame(text);
     if (f?.r === 'note' && f.kind === 'mc_transfer' && f.players === undefined) return this.event(f.kind, this.state.kind);
     if (f?.r !== 'm' || !validPeerEnvelope(f.m)) return this.badFrame(socket);
     const target = this.guest(f.link);
     if (!target) return;
-    return this.relay(target[0], { r: 'm', m: f.m });
+    return this.relay(socket, c, target[0], { r: 'm', m: f.m });
   }
 
   private async fromGuest(socket: Socket, c: Conn, text: string): Promise<void> {
@@ -270,7 +272,7 @@ export class Room {
     const host = this.host;
     if (!host) return;
     const link = c.link!;
-    return this.relay(host, { r: 'm', link, m: f.m });
+    return this.relay(socket, c, host, { r: 'm', link, m: f.m });
   }
 
   private badFrame(socket: Socket): void {
@@ -278,7 +280,7 @@ export class Room {
     this.drop(socket, 'bad_frame');
   }
 
-  private async relay(to: Socket, frame: ServerFrame): Promise<void> {
+  private async relay(from: Socket, sender: Conn, to: Socket, frame: ServerFrame): Promise<void> {
     const text = JSON.stringify(frame);
     const bytes = encoder.encode(text).byteLength;
     if (bytes > this.kindLimits.messageMaxBytes) {
@@ -298,12 +300,14 @@ export class Room {
     this.queuedFrames++;
     this.forwarding = this.forwarding.then(async () => {
       try {
-        if (this.checkLifetime(this.port.now()) || !this.conns.has(to)) return;
-        if (!await this.port.reserveBytes(bytes)) {
-          this.limit('global_bytes');
+        if (this.checkLifetime(this.port.now()) || !this.conns.has(from) || !this.conns.has(to)) return;
+        const refused = await this.port.reserveBytes(sender.networkKey, bytes);
+        if (refused) {
+          this.limit(refused);
+          if (refused === 'ip_bytes') return this.drop(from, 'limit');
           return this.end('limit');
         }
-        if (this.checkLifetime(this.port.now()) || !this.conns.has(to)) return;
+        if (this.checkLifetime(this.port.now()) || !this.conns.has(from) || !this.conns.has(to)) return;
         this.state = {
           ...this.state,
           reportedBytes: this.state.reportedBytes ?? this.state.sessionBytes,

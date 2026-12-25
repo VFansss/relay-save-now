@@ -9,7 +9,7 @@ interface GamePolicy {
 }
 
 const games: Readonly<Record<string, GamePolicy>> = relayConfig.games;
-export const relayByteBudgets = relayConfig.global.relayByteBudgets;
+export const dailyRelayBytes = relayConfig.global.dailyRelayBytes;
 
 export function gamePolicy(gameId: string): GamePolicy | undefined {
   const game = Object.hasOwn(games, gameId) ? games[gameId] : undefined;

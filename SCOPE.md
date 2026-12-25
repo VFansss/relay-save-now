@@ -21,7 +21,7 @@ The public integration surface is the HTTP API and the versioned WebSocket proto
 
 Smart Bomb's 166 local copies were all the same size, with gzip output between 322 and 400 bytes. Sync sends BOMBSAVE.BIN alone. Work Time Fun syncs BH2000.BIN, whose size comes from hell2k/SAVEDATA.md. No local copy was available. Relay estimates include nested Base64. Session caps allow one uncompressed transfer in each direction.
 
-Enforce 32 MiB over a rolling five minutes and 512 MiB per UTC day globally. Reserve UTF-8 WebSocket bytes before forwarding in either direction and record forwarded bytes separately in the monitor. Keep recipient confirmations separate from measured bytes. Threshold alerts at 70% are pending.
+Enforce 32 MiB per sender IP and 512 MiB across the service per UTC day. Reserve UTF-8 WebSocket bytes before forwarding in either direction and record forwarded bytes separately in the monitor. Store daily IP counters under keyed pseudonyms and prune expired counters after the UTC day ends. Keep recipient confirmations separate from measured bytes. Threshold alerts at 70% are pending.
 
 ## Access and abuse controls
 

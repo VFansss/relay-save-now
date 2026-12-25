@@ -9,6 +9,7 @@ import type { LimitKind } from '../core/limits';
 import { Monitor, type Sql } from '../core/monitor';
 import { monitorGate, monitorRequest, type ApiAnswer } from '../core/monitor-api';
 import { roomId, type RelayScope } from '../core/protocol';
+import { RelayBudget, type RelayBudgetLimit } from '../core/relay-budget';
 import { Room, type ConnInfo, type RoomReport, type RoomState, type Socket } from '../core/room';
 
 const cfg = mapServerConfig(raw as RawServerConfig);
@@ -109,6 +110,8 @@ export default {
 export class HubObject extends DurableObject<Env> {
   private readonly hub: Hub;
   private readonly sql: Sql;
+  private readonly budget: RelayBudget;
+  private budgetPruneAt = 0;
   private lastSweep = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -119,6 +122,7 @@ export class HubObject extends DurableObject<Env> {
     };
     this.sql.exec('CREATE TABLE IF NOT EXISTS active_rooms (id TEXT PRIMARY KEY, allocation TEXT NOT NULL, expires_at INTEGER NOT NULL)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS active_rooms_expiry ON active_rooms (expires_at)');
+    this.budget = new RelayBudget(this.sql, Date.now);
     const monitor = new Monitor(this.sql, cfg.monitor, Date.now);
     this.hub = new Hub(
       cfg,
@@ -149,8 +153,28 @@ export class HubObject extends DurableObject<Env> {
     return this.sql.exec('SELECT 1 FROM active_rooms WHERE id = ? AND expires_at > ?', id, Date.now()).length === 1;
   }
 
-  reserveBytes(bytes: number): boolean {
-    return this.hub.monitor.reserveRelayBytes(bytes);
+  networkKey(ip: string): Promise<string> {
+    return this.budget.networkKey(ip);
+  }
+
+  async reserveBytes(networkKey: string, bytes: number): Promise<RelayBudgetLimit | null> {
+    const refused = this.budget.reserve(networkKey, bytes);
+    const pruneAt = this.budget.nextReset;
+    if (!refused && this.budgetPruneAt !== pruneAt) {
+      this.budgetPruneAt = pruneAt;
+      try {
+        await this.ctx.storage.setAlarm(pruneAt);
+      } catch (error) {
+        this.budgetPruneAt = 0;
+        throw error;
+      }
+    }
+    return refused;
+  }
+
+  override async alarm(): Promise<void> {
+    this.budget.prune();
+    this.budgetPruneAt = 0;
   }
 
   cancelRoom(code: string): void {
@@ -229,16 +253,19 @@ export class RoomObject extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    const room = this.current();
+    const networkKey = room
+      ? await this.env.HUB.get(this.env.HUB.idFromName(HUB_NAME)).networkKey(request.headers.get('CF-Connecting-IP') ?? 'unknown')
+      : null;
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
     this.ctx.acceptWebSocket(server);
-    const room = this.current();
-    if (!room) {
+    if (!room || !networkKey) {
       server.send(JSON.stringify({ r: 'closed', reason: 'not_found' }));
       server.close(1008, 'not_found');
     } else {
-      room.connect(this.socket(server), url.searchParams.get('key'), relayRoute(url)?.version ?? 0);
+      room.connect(this.socket(server), url.searchParams.get('key'), relayRoute(url)?.version ?? 0, networkKey);
       await this.settle();
     }
     return new Response(null, { status: 101, webSocket: client });
@@ -269,9 +296,12 @@ export class RoomObject extends DurableObject<Env> {
   private current(): Room | null {
     if (this.room) return this.room;
     if (!this.state) return null;
-    const open = this.ctx
-      .getWebSockets()
-      .map(ws => [this.socket(ws), ws.deserializeAttachment() as ConnInfo] as [Socket, ConnInfo]);
+    const open: [Socket, ConnInfo][] = [];
+    for (const ws of this.ctx.getWebSockets()) {
+      const info = ws.deserializeAttachment() as ConnInfo | null;
+      if (info?.networkKey) open.push([this.socket(ws), info]);
+      else ws.close(1008, 'version');
+    }
     this.room = new Room(this.state, cfg, this.port(), open);
     return this.room;
   }
@@ -304,7 +334,7 @@ export class RoomObject extends DurableObject<Env> {
   private port() {
     return {
       now: Date.now,
-      reserveBytes: (bytes: number) => this.env.HUB.get(this.env.HUB.idFromName(HUB_NAME)).reserveBytes(bytes),
+      reserveBytes: (networkKey: string, bytes: number) => this.env.HUB.get(this.env.HUB.idFromName(HUB_NAME)).reserveBytes(networkKey, bytes),
       report: (r: RoomReport) => {
         this.reports.push(r);
       },

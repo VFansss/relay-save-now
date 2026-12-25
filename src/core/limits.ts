@@ -1,7 +1,8 @@
 // Per-network sliding windows and per-link token buckets.
-// IPs exist only as ephemeral in-memory keys and are never persisted or reported.
+// Request and room limits use ephemeral in-memory keys.
 
 import type { NetworkLimits } from './config';
+import type { RelayBudgetLimit } from './relay-budget';
 
 export type LimitKind =
   | 'rooms_per_hour'
@@ -10,7 +11,7 @@ export type LimitKind =
   | 'rate'
   | 'size'
   | 'session_bytes'
-  | 'global_bytes'
+  | RelayBudgetLimit
   | 'join_attempts'
   | 'guests'
   | 'daily';

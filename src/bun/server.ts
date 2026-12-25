@@ -8,6 +8,7 @@ import { Hub } from '../core/hub';
 import { Monitor, type Sql } from '../core/monitor';
 import { monitorRequest, type ApiAnswer } from '../core/monitor-api';
 import { roomId, type CloseReason } from '../core/protocol';
+import { RelayBudget } from '../core/relay-budget';
 import { Room, type RoomPort, type Socket } from '../core/room';
 
 export interface BunServerOptions {
@@ -31,6 +32,7 @@ interface Conn {
   readonly code: string;
   readonly key: string | null;
   readonly version: number;
+  readonly networkKey: string;
   socket?: Socket;
 }
 
@@ -44,6 +46,7 @@ export function startServer(o: BunServerOptions): RunningServer {
     exec: (text, ...params) => db.query(text).all(...params) as Record<string, unknown>[],
   };
   const monitor = new Monitor(sql, cfg.monitor, now);
+  const budget = new RelayBudget(sql, now);
   const hub = new Hub(
     cfg,
     monitor,
@@ -54,7 +57,7 @@ export function startServer(o: BunServerOptions): RunningServer {
 
   const port = (code: string): RoomPort => ({
     now,
-    reserveBytes: bytes => monitor.reserveRelayBytes(bytes),
+    reserveBytes: (networkKey, bytes) => budget.reserve(networkKey, bytes),
     report: r => hub.report(r),
     save: () => {},
     tag: () => {},
@@ -140,6 +143,7 @@ export function startServer(o: BunServerOptions): RunningServer {
           code: id,
           key: url.searchParams.get('key'),
           version: relay.version,
+          networkKey: await budget.networkKey(ipOf(req, srv)),
         };
         return srv.upgrade(req, { data })
           ? undefined
@@ -153,7 +157,7 @@ export function startServer(o: BunServerOptions): RunningServer {
       open(ws) {
         const room = rooms.get(ws.data.code);
         if (!room) return refuse(ws, 'not_found');
-        room.connect(socketOf(ws), ws.data.key, ws.data.version);
+        room.connect(socketOf(ws), ws.data.key, ws.data.version, ws.data.networkKey);
       },
       async message(ws, message) {
         await rooms.get(ws.data.code)?.message(socketOf(ws), typeof message === 'string' ? message : null);
@@ -169,6 +173,7 @@ export function startServer(o: BunServerOptions): RunningServer {
     for (const room of [...rooms.values()]) room.tick();
     if (now() - lastSweep >= SWEEP_MS) {
       hub.sweep();
+      budget.prune();
       lastSweep = now();
     }
   }, o.tickMs ?? 5000);

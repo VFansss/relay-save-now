@@ -12,10 +12,7 @@
     }
   },
   "global": {
-    "relayByteBudgets": [
-      { "windowSeconds": 300, "maxBytes": 33554432 },
-      { "windowSeconds": 86400, "maxBytes": 536870912 }
-    ],
+    "dailyRelayBytes": { "perIp": 33554432, "total": 536870912 },
     "edgeRequestsPerIp": {
       "windowSeconds": 60,
       "maxRequests": 60,

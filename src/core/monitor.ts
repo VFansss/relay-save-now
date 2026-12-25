@@ -1,7 +1,7 @@
 // Live & rolling metrics monitor backed by a minimal SQLite port (shared by Bun and Cloudflare DO).
 // Zero PII: tracks only counts, room kinds, timings, and short reason tags.
 
-import { relayByteBudgets, type MonitorSettings } from './config';
+import type { MonitorSettings } from './config';
 import type { Counts, MonitorEvent, MonitorEventKind, RoomReport } from './events';
 import type { RelayScope } from './protocol';
 
@@ -86,8 +86,6 @@ export class Monitor {
         'hour INTEGER NOT NULL, api_version TEXT NOT NULL, game_id TEXT NOT NULL, ' +
         'requests INTEGER NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (hour, api_version, game_id))',
     );
-    sql.exec('CREATE TABLE IF NOT EXISTS relay_budget (second INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)');
-    sql.exec('CREATE TABLE IF NOT EXISTS relay_daily_budget (day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)');
   }
 
   ingest(r: RoomReport): void {
@@ -116,41 +114,6 @@ export class Monitor {
         'ON CONFLICT (hour, api_version, game_id) DO UPDATE SET requests = requests + excluded.requests, bytes = bytes + excluded.bytes',
       hourOf(at), scope.apiVersion, scope.gameId, requests, bytes,
     );
-  }
-
-  reserveRelayBytes(bytes: number): boolean {
-    const now = this.now();
-    const second = Math.floor(now / 1000);
-    const day = dayStart(now);
-    const dailyBudget = relayByteBudgets.find(budget => budget.windowSeconds === 86400);
-    const windows = relayByteBudgets.filter(budget => budget.windowSeconds !== 86400).map(budget => ({
-      start: second - budget.windowSeconds,
-      maxBytes: budget.maxBytes,
-    }));
-    if (dailyBudget) {
-      const daily = this.sql.exec('SELECT bytes FROM relay_daily_budget WHERE day = ?', day)[0];
-      if (Number(daily?.bytes ?? 0) + bytes > dailyBudget.maxBytes) return false;
-    }
-    if (windows.length) this.sql.exec('DELETE FROM relay_budget WHERE second < ?', Math.min(...windows.map(w => w.start)));
-    const exhausted = windows.some(({ start, maxBytes }) => {
-      const row = this.sql.exec('SELECT COALESCE(SUM(bytes), 0) AS n FROM relay_budget WHERE second >= ?', start)[0];
-      return Number(row?.n ?? 0) + bytes > maxBytes;
-    });
-    if (exhausted) return false;
-    if (windows.length) {
-      this.sql.exec(
-        'INSERT INTO relay_budget (second, bytes) VALUES (?, ?) ON CONFLICT (second) DO UPDATE SET bytes = bytes + excluded.bytes',
-        second, bytes,
-      );
-    }
-    if (dailyBudget) {
-      this.sql.exec('DELETE FROM relay_daily_budget WHERE day < ?', day);
-      this.sql.exec(
-        'INSERT INTO relay_daily_budget (day, bytes) VALUES (?, ?) ON CONFLICT (day) DO UPDATE SET bytes = bytes + excluded.bytes',
-        day, bytes,
-      );
-    }
-    return true;
   }
 
   add(counts: Partial<Counts> | Totals, at = this.now()): void {

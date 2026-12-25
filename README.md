@@ -50,6 +50,10 @@ pairing and encrypted message envelopes. The receiving game validates the save
 after decryption. Two cooperating clients can still exchange arbitrary encrypted
 bytes within the enforced limits.
 
+Each sender IP can relay up to 32 MiB per UTC day across all games and rooms.
+The service shares a separate 512 MiB daily cap. The relay stores a keyed
+pseudonym for the quota and keeps it out of monitor metrics.
+
 ## Environment variables
 
 **GH** means GitHub **Settings → Environments → production**. **CF** means
