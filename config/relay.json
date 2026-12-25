@@ -1,11 +1,15 @@
 ﻿{
   "games": {
     "bdu2k5": {
+      "name": "Smart Bomb",
+      "color": "#d88743",
       "enabled": true,
       "maxMessageBytes": 16384,
       "maxSessionBytes": 65536
     },
     "hell2k": {
+      "name": "Work Time Fun",
+      "color": "#20aabb",
       "enabled": true,
       "maxMessageBytes": 65536,
       "maxSessionBytes": 1048576

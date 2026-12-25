@@ -1,6 +1,13 @@
 // Self-contained live and rolling monitor dashboard for Memory Card Sync.
 // Contains no server data itself: prompts for MONITOR_TOKEN once, then polls /monitor/api/*.
 
+import relayConfig from '../../config/relay.json';
+
+const games = Object.fromEntries(Object.entries(relayConfig.games).map(([id, game]) => [id, {
+  name: game.name,
+  color: /^#[0-9a-f]{6}$/i.test(game.color) ? game.color : '#818995',
+}]));
+
 export const MONITOR_PAGE = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>relay-save-now · monitor</title>
@@ -8,22 +15,37 @@ export const MONITOR_PAGE = `<!doctype html>
 :root { color-scheme: light dark; --ink: #1b1b1f; --muted: #66666f; --line: #dcdcd8; --bg: #f4f4f2; --card: #ffffff; --accent: #097D8A; --ok: #1f8a4c; --warn: #d08a1c; --bad: #c23b3b; }
 @media (prefers-color-scheme: dark) { :root { --ink: #ececf0; --muted: #9a9aa6; --line: #2c2c33; --bg: #121214; --card: #1b1b1f; --accent: #22b8c7; --ok: #4cc27f; --warn: #f0b44c; --bad: #ff6b6b; } }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, sans-serif; color: var(--ink); background: var(--bg); }
 main { max-width: 1040px; margin: 0 auto; padding: 18px 16px 36px; }
-header { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 h1 { font-size: 20px; margin: 0; }
-.badge { font-size: 12px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.tools { display: flex; align-items: center; gap: 8px; }
+.tools details { position: relative; }
+.tools summary { list-style: none; text-align: center; min-width: 36px; }
+.tools summary::-webkit-details-marker { display: none; }
+.tools details button { position: absolute; z-index: 3; right: 0; top: calc(100% + 6px); white-space: nowrap; }
 nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
-nav button, form button { font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
-nav button[aria-selected="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+button, .tools summary { font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
+button:disabled { opacity: .6; cursor: default; }
+nav button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; margin-bottom: 14px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
 .card b { display: block; font-size: 24px; font-variant-numeric: tabular-nums; }
 .card span { color: var(--muted); font-size: 13px; }
-.meter { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; margin-top: 6px; }
-.meter i { display: block; height: 100%; background: var(--ok); }
-.chart { display: flex; align-items: flex-end; gap: 2px; height: 120px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 14px; }
-.chart i { flex: 1; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+.chart-heading { display: flex; justify-content: space-between; gap: 6px 18px; flex-wrap: wrap; align-items: baseline; margin: 18px 0 8px; }
+.chart-heading h2 { font-size: 16px; margin: 0; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.game-label { display: inline-flex; gap: 6px; align-items: center; }
+.swatch { display: inline-block; flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--game-color); }
+.chart { position: relative; display: flex; gap: 3px; height: 144px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; margin-bottom: 14px; }
+.chart-slot { flex: 1; min-width: 0; display: flex; align-items: flex-end; }
+.chart-slot:hover, .chart-slot:focus-visible { background: var(--bg); }
+.chart-bar { width: 100%; display: flex; flex-direction: column-reverse; border-radius: 3px 3px 0 0; overflow: hidden; }
+.chart-segment { background: var(--game-color); }
+.chart-tip { position: absolute; display: none; z-index: 2; bottom: calc(100% + 6px); left: clamp(0px, calc(var(--point) - 125px), max(0px, calc(100% - 250px))); width: min(250px, 100%); padding: 9px 11px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); box-shadow: 0 4px 16px #0003; font-size: 13px; pointer-events: none; }
+.chart-slot:hover .chart-tip, .chart-slot:focus-visible .chart-tip { display: block; }
+.chart-tip-row { display: flex; justify-content: space-between; gap: 5px 12px; margin-top: 4px; }
 table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; margin-bottom: 14px; }
 td, th { text-align: left; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 14px; }
 th { color: var(--muted); font-weight: 600; }
@@ -32,24 +54,29 @@ td.n { text-align: right; font-variant-numeric: tabular-nums; }
 .bad { color: var(--bad); }
 .ok { color: var(--ok); }
 form { display: flex; gap: 8px; margin: 36px 0; max-width: 460px; }
-form input { flex: 1; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
+form input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--card); color: var(--ink); }
 </style></head><body><main>
 <header>
   <h1>relay-save-now · monitor</h1>
-  <span class="badge">Memory Card Sync</span>
+  <div class="tools" id="tools" hidden>
+    <button id="refresh-now" type="button">Refresh</button>
+    <details id="settings">
+      <summary aria-label="Monitor settings" title="Monitor settings">⋯</summary>
+      <button id="logout" type="button">Forget token</button>
+    </details>
+  </div>
 </header>
 <form id="login" hidden>
-  <input id="token" type="password" placeholder="Monitor token" autocomplete="current-password">
+  <input id="token" type="password" aria-label="Monitor token" placeholder="Monitor token" autocomplete="current-password" required>
   <button>Open</button>
 </form>
+<p id="login-error" class="bad" role="alert" hidden></p>
 <div id="app" hidden>
   <nav>
     <button data-tab="live">Live</button>
     <button data-tab="day">Today</button>
     <button data-tab="7d">7 days</button>
     <button data-tab="30d">30 days</button>
-    <button id="refresh-now">Refresh</button>
-    <button id="logout">Forget token</button>
   </nav>
   <section id="view"></section>
   <h2 style="font-size:16px">Recent events</h2>
@@ -58,50 +85,64 @@ form input { flex: 1; font: inherit; padding: 8px 10px; border-radius: 8px; bord
 </div>
 <script>
 const KEY = 'hell2k-monitor-token';
-let tab = 'live', timer = null;
+const GAMES = ${JSON.stringify(games).replace(/</g, '\u003c')};
+let tab = 'live', timer = null, pending = null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = n => (n || 0).toLocaleString('en');
 const kb = n => n > 1048576 ? (n / 1048576).toFixed(2) + ' MB' : (n / 1024).toFixed(1) + ' kB';
-async function api(path) {
-  const r = await fetch('/monitor/api/' + path, { headers: { Authorization: 'Bearer ' + localStorage.getItem(KEY) } });
-  if (r.status === 401) { localStorage.removeItem(KEY); start(); throw new Error('Unauthorized token'); }
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+async function api(path, token, signal) {
+  const r = await fetch('/monitor/api/' + path, { headers: { Authorization: 'Bearer ' + token }, signal });
+  if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
 }
-const card = (label, value, extra = '') => '<div class="card"><b>' + value + '</b><span>' + label + '</span>' + extra + '</div>';
-function meter(used, soft, limit) {
-  const p = Math.min(100, (used / Math.max(1, limit)) * 100);
-  const color = used >= soft ? 'var(--bad)' : p > 50 ? 'var(--warn)' : 'var(--ok)';
-  return '<div class="meter"><i style="width:' + p.toFixed(1) + '%;background:' + color + '"></i></div>';
-}
+const card = (label, value) => '<div class="card"><b>' + value + '</b><span>' + label + '</span></div>';
+const gameName = id => Object.hasOwn(GAMES, id) ? GAMES[id].name : id || 'Unattributed';
+const gameColor = id => Object.hasOwn(GAMES, id) ? GAMES[id].color : '#818995';
+const gameLabel = id => '<span class="game-label"><i class="swatch" aria-hidden="true" style="--game-color:'
+  + gameColor(id) + '"></i>' + esc(gameName(id)) + '</span>';
 function renderRelayUsage(usage, period) {
   const rows = usage.map(row => '<tr><td>' + esc(row.apiVersion === 'legacy' ? 'v1 (legacy URL)' : row.apiVersion)
-    + '</td><td>' + esc(row.gameId || 'Unattributed') + '</td><td class="n">' + num(row.requests)
+    + '</td><td>' + gameLabel(row.gameId) + '</td><td class="n">' + num(row.requests)
     + '</td><td class="n">' + num(row.bytes) + '</td></tr>').join('');
   return '<table><caption>Relay usage · ' + period + '</caption>'
     + '<tr><th>API version</th><th>Game</th><th>Requests</th><th>Relayed bytes</th></tr>'
     + (rows || '<tr><td colspan="4" class="muted">No relay activity yet</td></tr>') + '</table>';
 }
 function renderLive(l) {
-  const pct = Math.round((l.requestsToday / Math.max(1, l.providerLimit)) * 100);
   return '<div class="cards">'
     + card('rooms open now', num(l.rooms))
     + card('Memory Card rooms', num(l.memoryCardRooms))
     + card('guests connected', num(l.guests))
     + card('direct / relay', num(l.direct) + ' / ' + num(l.relay))
-    + card('requests today · ' + pct + '% of ' + num(l.providerLimit) + ' (soft cap ' + num(l.softLimit) + ')', num(l.requestsToday), meter(l.requestsToday, l.softLimit, l.providerLimit))
+    + card('relay requests today', num(l.requestsToday))
     + '</div>' + renderRelayUsage(l.relayUsage, 'Today (UTC)');
+}
+function renderChart(s) {
+  const ids = [...new Set([...Object.keys(GAMES), ...s.relayUsage.map(row => row.gameId)])];
+  const max = Math.max(1, ...s.series.map(bucket => bucket.totals.requests || 0));
+  const columns = s.series.map((bucket, index) => {
+    const label = new Date(bucket.at).toISOString().slice(0, s.range === 'day' ? 16 : 10).replace('T', ' ') + ' UTC';
+    const byGame = new Map(bucket.games.map(game => [game.gameId, game]));
+    const items = ids.map(id => byGame.get(id) || { gameId: id, requests: 0, bytes: 0 });
+    const segments = items.filter(game => game.requests > 0).map(game => '<i class="chart-segment" style="flex:'
+      + game.requests + ';--game-color:' + gameColor(game.gameId) + '"></i>').join('');
+    const total = bucket.totals.requests || 0;
+    const rows = items.map(game => '<span class="chart-tip-row">' + gameLabel(game.gameId)
+      + '<span>' + num(game.requests) + ' req · ' + kb(game.bytes) + '</span></span>').join('');
+    const spoken = items.map(game => gameName(game.gameId) + ' ' + game.requests + ' requests, ' + game.bytes + ' bytes').join(', ');
+    const point = (index + 0.5) / s.series.length * 100;
+    return '<div class="chart-slot" tabindex="0" role="group" style="--point:' + point + '%" aria-label="' + esc(label + ', ' + spoken) + '">'
+      + '<div class="chart-bar" aria-hidden="true" style="height:' + Math.min(100, total / max * 100) + '%">' + segments + '</div>'
+      + '<span class="chart-tip" aria-hidden="true"><strong>' + label + '</strong>' + rows + '</span></div>';
+  }).join('');
+  return '<div class="chart-heading"><h2>Relay requests per ' + (s.range === 'day' ? 'hour (UTC)' : 'day (UTC)') + '</h2>'
+    + '<div class="chart-legend">' + ids.map(gameLabel).join('') + '</div></div>'
+    + '<div class="chart">' + columns + '</div>';
 }
 function renderSummary(s) {
   const t = s.totals;
   const rows = Object.keys(t).sort().map(k => '<tr><td>' + esc(k) + '</td><td class="n">' + (k === 'bytes' ? kb(t[k]) : num(t[k])) + '</td></tr>').join('');
-  const max = Math.max(1, ...s.series.map(b => b.totals.requests || 0));
-  const bars = s.series.map(b => {
-    const label = new Date(b.at).toISOString().slice(0, s.range === 'day' ? 16 : 10).replace('T', ' ');
-    const h = Math.max(2, ((b.totals.requests || 0) / max) * 100);
-    return '<i title="' + label + ' · ' + num(b.totals.requests) + ' req · ' + kb(b.totals.bytes || 0) + '" style="height:' + h.toFixed(1) + '%"></i>';
-  }).join('');
   return '<div class="cards">'
     + card('rooms opened', num(t.room_open))
     + card('Memory Card rooms', num(t['room_open.memory-card']))
@@ -109,44 +150,81 @@ function renderSummary(s) {
     + card('guests joined', num(t.guest_join))
     + card('frames relayed', num(t.relayed))
     + card('data relayed', kb(t.bytes || 0))
-    + card('requests', num(t.requests))
+    + card('relay requests', num(t.requests))
     + card('limits hit', '<span class="' + (t.limit ? 'bad' : '') + '">' + num(t.limit) + '</span>')
     + card('errors', '<span class="' + (t.error ? 'bad' : '') + '">' + num(t.error) + '</span>')
     + '</div>'
-    + '<p class="muted">Requests per ' + (s.range === 'day' ? 'hour (UTC)' : 'day (UTC)') + '</p>'
-    + '<div class="chart">' + bars + '</div>'
+    + renderChart(s)
     + renderRelayUsage(s.relayUsage, { day: 'Today (UTC)', '7d': '7 days', '30d': '30 days' }[s.range])
     + '<table><tr><th>Metric</th><th class="n">Total</th></tr>' + (rows || '<tr><td colspan="2" class="muted">No activity yet</td></tr>') + '</table>';
 }
 async function refresh() {
+  const token = localStorage.getItem(KEY);
+  if (!token || pending) return;
+  const request = new AbortController();
+  const range = tab;
+  pending = request;
+  $('refresh-now').disabled = true;
   try {
-    const view = tab === 'live' ? renderLive(await api('live')) : renderSummary(await api('summary?range=' + tab));
-    $('view').innerHTML = view;
-    const ev = await api('events?n=60');
+    const [stats, ev] = await Promise.all([
+      api(range === 'live' ? 'live' : 'summary?range=' + range, token, request.signal),
+      api('events?n=60', token, request.signal),
+    ]);
+    if (request.signal.aborted) return;
+    $('view').innerHTML = range === 'live' ? renderLive(stats) : renderSummary(stats);
     $('events').innerHTML = '<tr><th>When (UTC)</th><th>Event</th><th>Detail</th></tr>'
       + (ev.length
         ? ev.map(e => '<tr><td>' + new Date(e.at).toISOString().replace('T', ' ').slice(0, 19) + '</td><td>' + esc(e.kind) + '</td><td>' + esc(e.detail || '') + '</td></tr>').join('')
         : '<tr><td colspan="3" class="muted">No recent events</td></tr>');
-    $('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString() + (tab === 'live' ? ' · auto-refresh every 10s' : '');
+    $('stamp').textContent = 'Updated ' + new Date().toLocaleTimeString() + (range === 'live' ? ' · auto-refresh every 10s' : '');
   } catch (e) {
+    if (request.signal.aborted) return;
+    if (e.status === 401) {
+      localStorage.removeItem(KEY);
+      start('Invalid monitor token');
+      return;
+    }
     $('stamp').textContent = 'Monitor error: ' + e.message;
+  } finally {
+    if (pending === request) {
+      request.abort();
+      pending = null;
+      $('refresh-now').disabled = false;
+    }
   }
 }
-function show(next) {
-  tab = next;
-  document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+function stopRefresh() {
   clearInterval(timer);
+  pending?.abort();
+  pending = null;
+  $('refresh-now').disabled = false;
+}
+function show(next) {
+  stopRefresh();
+  tab = next;
+  document.querySelectorAll('nav [data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === tab)));
   refresh();
   if (tab === 'live') timer = setInterval(refresh, 10000);
 }
-function start() {
+function start(error = '') {
   const has = !!localStorage.getItem(KEY);
   $('login').hidden = has;
+  $('login-error').textContent = error;
+  $('login-error').hidden = !error;
   $('app').hidden = !has;
+  $('tools').hidden = !has;
+  $('settings').open = false;
   if (has) show(tab);
-  else clearInterval(timer);
+  else stopRefresh();
 }
-$('login').addEventListener('submit', e => { e.preventDefault(); const v = $('token').value.trim(); if (v) { localStorage.setItem(KEY, v); start(); } });
+$('login').addEventListener('submit', e => {
+  e.preventDefault();
+  const token = $('token').value.trim();
+  if (!token) return;
+  $('token').value = '';
+  localStorage.setItem(KEY, token);
+  start();
+});
 $('logout').addEventListener('click', () => { localStorage.removeItem(KEY); start(); });
 $('refresh-now').addEventListener('click', () => refresh());
 document.querySelectorAll('nav [data-tab]').forEach(b => b.addEventListener('click', () => show(b.dataset.tab)));

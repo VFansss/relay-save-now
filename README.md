@@ -40,7 +40,9 @@ See [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/co
 and [Access token validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
 
 The monitor groups relay requests and forwarded UTF-8 WebSocket bytes by API
-version and registered game. It aggregates size without storing the payload.
+version and registered game. Charts count room creation and WebSocket upgrade
+requests admitted by the relay. The monitor aggregates sizes without storing
+the payload.
 
 ## Abuse limits
 
@@ -67,11 +69,16 @@ copy runtime secrets to Cloudflare.
 | 1 | `CLOUDFLARE_ACCOUNT_ID` | GH | Environment variable | Deploy | Target Cloudflare account ID |
 | 2 | `CLOUDFLARE_API_TOKEN` | GH | Environment secret | Deploy | **Edit Cloudflare Workers** token scoped to the target account and any managed zones |
 | 3 | `MONITOR_TOKEN` | CF or local | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
-| 4 | `RELAY_DB` | Local (Bun) | Variable | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
-| 5 | `RELAY_CONFIG` | Local (Bun) | Variable | Optional config override | Defaults to `config/legacy.json` |
-| 6 | `HOST` | Local (Bun) | Variable | Optional bind address | Defaults to `127.0.0.1` |
-| 7 | `PORT` | Local (Bun) | Variable | Optional listen port | Defaults to `8787` |
-| 8 | `TRUST_PROXY` | Local (Bun) | Variable | Optional proxy support | Set to `1` only behind a trusted proxy |
-| 9 | `TICK_MS` | Local (Bun) | Variable | Optional room timer interval | Defaults to `5000` milliseconds |
-| 10 | `TELEGRAM_BOT_TOKEN` | CF | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
-| 11 | `TELEGRAM_CHAT_ID` | CF | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
+| 4 | `TELEGRAM_BOT_TOKEN` | CF | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
+| 5 | `TELEGRAM_CHAT_ID` | CF | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
+
+### Local only (Bun)
+
+| # | Name | Used for | Value |
+| ---: | --- | --- | --- |
+| 1 | `RELAY_DB` | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
+| 2 | `RELAY_CONFIG` | Optional config override | Defaults to `config/legacy.json` |
+| 3 | `HOST` | Optional bind address | Defaults to `127.0.0.1` |
+| 4 | `PORT` | Optional listen port | Defaults to `8787` |
+| 5 | `TRUST_PROXY` | Optional proxy support | Set to `1` only behind a trusted proxy |
+| 6 | `TICK_MS` | Optional room timer interval | Defaults to `5000` milliseconds |

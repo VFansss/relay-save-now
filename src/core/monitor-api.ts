@@ -52,18 +52,16 @@ export function monitorRequest(
   if (path !== '/monitor' && !path.startsWith('/monitor/')) return null;
   const door = monitorGate(path, auth, token);
   if (door) return door;
-  const m = monitor();
-  m.add({ requests: 1 });
   switch (path) {
     case '/monitor/api/live':
-      return json(200, m.live());
+      return json(200, monitor().live());
     case '/monitor/api/summary': {
       const range = query('range') as Range;
-      return RANGES.includes(range) ? json(200, m.summary(range)) : json(400, { error: 'range' });
+      return RANGES.includes(range) ? json(200, monitor().summary(range)) : json(400, { error: 'range' });
     }
     case '/monitor/api/events': {
       const n = Math.min(MAX_EVENTS, Math.max(1, Number(query('n')) || 100));
-      return json(200, m.recent(n));
+      return json(200, monitor().recent(n));
     }
     default:
       return json(404, { error: 'not_found' });

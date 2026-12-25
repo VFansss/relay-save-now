@@ -20,13 +20,25 @@ export interface RelayUsage {
   readonly bytes: number;
 }
 
+interface GameUsage {
+  readonly gameId: string | null;
+  readonly requests: number;
+  readonly bytes: number;
+}
+
+interface SummaryBucket {
+  readonly at: number;
+  readonly totals: Totals;
+  readonly games: GameUsage[];
+}
+
 export interface Summary {
   readonly range: Range;
   readonly from: number;
   readonly to: number;
   readonly totals: Totals;
   readonly relayUsage: readonly RelayUsage[];
-  readonly series: readonly { readonly at: number; readonly totals: Totals }[];
+  readonly series: readonly SummaryBucket[];
 }
 
 export interface Live {
@@ -131,7 +143,7 @@ export class Monitor {
     this.sql.exec('DELETE FROM events WHERE id <= (SELECT MAX(id) FROM events) - ?', this.cfg.recentEvents);
   }
 
-  requestsToday(): number {
+  private estimatedInvocationsToday(): number {
     const from = hourOf(dayStart(this.now()));
     const row = this.sql.exec(
       "SELECT COALESCE(SUM(value), 0) AS n FROM hourly WHERE metric = 'requests' AND hour >= ?",
@@ -141,7 +153,7 @@ export class Monitor {
   }
 
   busy(): boolean {
-    return this.requestsToday() >= this.cfg.dailySoftLimit;
+    return this.estimatedInvocationsToday() >= this.cfg.dailySoftLimit;
   }
 
   live(): Live {
@@ -170,6 +182,7 @@ export class Monitor {
         memoryCardGuests += g;
       }
     }
+    const relayUsage = this.relayUsage(dayStart(now));
     return {
       at: now,
       rooms: memoryCardRooms + adhocRooms,
@@ -180,10 +193,10 @@ export class Monitor {
       adhocGuests,
       direct,
       relay,
-      requestsToday: this.requestsToday(),
+      requestsToday: relayUsage.reduce((sum, row) => sum + row.requests, 0),
       providerLimit: this.cfg.providerDailyRequests,
       softLimit: this.cfg.dailySoftLimit,
-      relayUsage: this.relayUsage(dayStart(now)),
+      relayUsage,
     };
   }
 
@@ -192,17 +205,30 @@ export class Monitor {
     const days = range === 'day' ? 1 : range === '7d' ? 7 : 30;
     const from = dayStart(now) - (days - 1) * DAY;
     const step = range === 'day' ? HOUR : DAY;
-    const rows = this.sql.exec('SELECT hour, metric, value FROM hourly WHERE hour >= ? ORDER BY hour', hourOf(from));
-    const totals: Totals = {};
-    const buckets = new Map<number, Totals>();
-    for (let at = from; at <= now; at += step) buckets.set(at, {});
+    const rows = this.sql.exec("SELECT hour, metric, value FROM hourly WHERE hour >= ? AND metric <> 'requests'", hourOf(from));
+    const totals: Totals = { requests: 0 };
+    const buckets = new Map<number, SummaryBucket>();
+    for (let at = from; at <= now; at += step) buckets.set(at, { at, totals: { requests: 0 }, games: [] });
     for (const row of rows) {
       const metric = String(row.metric);
       const value = Number(row.value);
       const at = from + Math.floor((Number(row.hour) * HOUR - from) / step) * step;
       totals[metric] = (totals[metric] ?? 0) + value;
-      const b = buckets.get(at);
+      const b = buckets.get(at)?.totals;
       if (b) b[metric] = (b[metric] ?? 0) + value;
+    }
+    const gameRows = this.sql.exec(
+      'SELECT CAST((hour - ?) / ? AS INTEGER) AS bucket, game_id, SUM(requests) AS requests, SUM(bytes) AS bytes ' +
+        'FROM relay_usage WHERE hour >= ? GROUP BY bucket, game_id ORDER BY game_id',
+      hourOf(from), step / HOUR, hourOf(from),
+    );
+    for (const row of gameRows) {
+      const bucket = buckets.get(from + Number(row.bucket) * step);
+      if (!bucket) continue;
+      const requests = Number(row.requests);
+      bucket.games.push({ gameId: String(row.game_id) || null, requests, bytes: Number(row.bytes) });
+      bucket.totals.requests = (bucket.totals.requests ?? 0) + requests;
+      totals.requests = (totals.requests ?? 0) + requests;
     }
     return {
       range,
@@ -210,7 +236,7 @@ export class Monitor {
       to: now,
       totals,
       relayUsage: this.relayUsage(from),
-      series: [...buckets].map(([at, t]) => ({ at, totals: t })),
+      series: [...buckets.values()],
     };
   }
 

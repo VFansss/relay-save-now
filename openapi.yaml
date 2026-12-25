@@ -151,11 +151,31 @@ paths:
           schema: { type: string, enum: [day, 7d, 30d] }
       responses:
         '200':
-          description: Aggregated counters for the selected range, with relay usage by API version and game.
+          description: Aggregated counters for the selected range, with relay usage by API version and game and a per-game breakdown in each time bucket.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/MonitorUsageResponse'
+                allOf:
+                  - $ref: '#/components/schemas/MonitorUsageResponse'
+                  - type: object
+                    required: [series]
+                    properties:
+                      series:
+                        type: array
+                        items:
+                          type: object
+                          required: [at, games]
+                          properties:
+                            at: { type: integer, description: UTC bucket start in Unix milliseconds. }
+                            games:
+                              type: array
+                              items:
+                                type: object
+                                required: [gameId, requests, bytes]
+                                properties:
+                                  gameId: { type: [string, 'null'] }
+                                  requests: { type: integer, minimum: 0 }
+                                  bytes: { type: integer, minimum: 0 }
         '400':
           description: Invalid range.
         '401':

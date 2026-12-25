@@ -4,7 +4,8 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { startServer } from '../src/bun/server';
 import { mapServerConfig, type RawServerConfig } from '../src/core/config';
-import { monitorGate } from '../src/core/monitor-api';
+import { monitorGate, monitorRequest } from '../src/core/monitor-api';
+import { Monitor } from '../src/core/monitor';
 import { RelayBudget } from '../src/core/relay-budget';
 import {
   normalizeRoomCode,
@@ -228,6 +229,32 @@ describe('Room state machine security limits', () => {
     expect(monitorGate('/monitor/api/live', 'Bearer wrong', 'secret')?.status).toBe(401);
     expect(monitorGate('/monitor/api/live', 'Bearer secret', 'secret')).toBeNull();
   });
+});
+
+test('builds the chart from game traffic and keeps monitor reads out of request totals', () => {
+  const db = new Database(':memory:');
+  try {
+    const sql = { exec: (text: string, ...params: (number | string | null)[]) =>
+      db.query(text).all(...params) as Record<string, unknown>[] };
+    const now = Date.UTC(2026, 11, 25, 12);
+    const monitor = new Monitor(sql, baseCfg.monitor, () => now);
+    monitor.add({ requests: 37 });
+    monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'bdu2k5' }, 2, 100, now - 3_600_000);
+    monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'hell2k' }, 1, 200);
+    for (const path of ['live', 'events', 'summary', 'live', 'summary']) {
+      expect(monitorRequest(`/monitor/api/${path}`, () => '7d', 'Bearer test', () => monitor, 'test')?.status).toBe(200);
+    }
+    expect(monitor.live().requestsToday).toBe(3);
+    expect(monitor.summary('7d').totals.requests).toBe(3);
+    expect(monitor.summary('7d').series.at(-1)?.games).toEqual([
+      { gameId: 'bdu2k5', requests: 2, bytes: 100 },
+      { gameId: 'hell2k', requests: 1, bytes: 200 },
+    ]);
+    expect(monitor.summary('day').series.at(-2)?.games).toEqual([{ gameId: 'bdu2k5', requests: 2, bytes: 100 }]);
+    expect(sql.exec("SELECT value FROM hourly WHERE metric = 'requests'")).toEqual([{ value: 37 }]);
+  } finally {
+    db.close();
+  }
 });
 
 test('enforces per-IP and global daily quotas across restarts', async () => {
