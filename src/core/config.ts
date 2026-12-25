@@ -6,7 +6,6 @@ interface GamePolicy {
   readonly enabled: boolean;
   readonly maxMessageBytes: number;
   readonly maxSessionBytes: number;
-  readonly dailyRelayBytesPerIp: number;
 }
 
 const games: Readonly<Record<string, GamePolicy>> = relayConfig.games;

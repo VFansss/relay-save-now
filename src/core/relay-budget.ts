@@ -1,4 +1,4 @@
-import { dailyRelayBytes, gamePolicy } from './config';
+import { dailyRelayBytes } from './config';
 import type { Sql } from './monitor';
 
 export type RelayBudgetLimit = 'ip_bytes' | 'global_bytes';
@@ -31,29 +31,22 @@ export class RelayBudget {
     return hex(new Uint8Array(bytes));
   }
 
-  reserve(networkKey: string, bytes: number, gameId: string): RelayBudgetLimit | null {
-    const game = gamePolicy(gameId);
-    if (!game || !/^[a-f0-9]{64}$/.test(networkKey)) return 'ip_bytes';
-    const gameKey = `${gameId}/${networkKey}`;
+  reserve(networkKey: string, bytes: number): RelayBudgetLimit | null {
+    if (!/^[a-f0-9]{64}$/.test(networkKey)) return 'ip_bytes';
     const day = this.day;
     if (this.lastPrunedDay !== day) this.prune();
     const updated = this.sql.exec(
-      'WITH requested(quota_key, cap) AS (VALUES (?, ?), (?, ?), (?, ?)) ' +
+      'WITH requested(quota_key, cap) AS (VALUES (?, ?), (?, ?)) ' +
         'INSERT INTO relay_daily_usage (day, quota_key, bytes) SELECT ?, quota_key, ? FROM requested ' +
         'WHERE NOT EXISTS (SELECT 1 FROM requested AS r ' +
         'LEFT JOIN relay_daily_usage AS u ON u.day = ? AND u.quota_key = r.quota_key ' +
         'WHERE COALESCE(u.bytes, 0) + ? > r.cap) ' +
         'ON CONFLICT (day, quota_key) DO UPDATE SET bytes = bytes + excluded.bytes RETURNING quota_key',
-      GLOBAL_KEY, dailyRelayBytes.total, networkKey, dailyRelayBytes.perIp,
-      gameKey, game.dailyRelayBytesPerIp, day, bytes, day, bytes,
+      GLOBAL_KEY, dailyRelayBytes.total, networkKey, dailyRelayBytes.perIp, day, bytes, day, bytes,
     );
-    if (updated.length === 3) return null;
-    const rows = this.sql.exec(
-      'SELECT quota_key, bytes FROM relay_daily_usage WHERE day = ? AND quota_key IN (?, ?)', day, networkKey, gameKey,
-    );
-    const count = (key: string) => Number(rows.find(row => row.quota_key === key)?.bytes ?? 0);
-    return count(networkKey) + bytes > dailyRelayBytes.perIp || count(gameKey) + bytes > game.dailyRelayBytesPerIp
-      ? 'ip_bytes' : 'global_bytes';
+    if (updated.length === 2) return null;
+    const row = this.sql.exec('SELECT bytes FROM relay_daily_usage WHERE day = ? AND quota_key = ?', day, networkKey)[0];
+    return Number(row?.bytes ?? 0) + bytes > dailyRelayBytes.perIp ? 'ip_bytes' : 'global_bytes';
   }
 
   prune(): void {

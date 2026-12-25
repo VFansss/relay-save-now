@@ -50,10 +50,9 @@ pairing and encrypted message envelopes. The receiving game validates the save
 after decryption. Two cooperating clients can still exchange arbitrary encrypted
 bytes within the enforced limits.
 
-Per UTC day, each sender IP can relay up to 128 KiB for Smart Bomb and 3 MiB for
-Work Time Fun, with a combined cap of 3 MiB. The service shares a separate
-512 MiB daily cap. The relay stores a keyed pseudonym for the quota and keeps it
-out of monitor metrics.
+Each sender IP can relay up to 5 MiB per UTC day across all games and rooms.
+The service shares a separate 512 MiB daily cap. The relay stores a keyed
+pseudonym for the quota and keeps it out of monitor metrics.
 
 ## Environment variables
 

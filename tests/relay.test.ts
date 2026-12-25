@@ -230,43 +230,41 @@ describe('Room state machine security limits', () => {
   });
 });
 
-test('enforces per-game, per-IP, and global daily quotas across restarts', async () => {
+test('enforces per-IP and global daily quotas across restarts', async () => {
   const db = new Database(':memory:');
   try {
     let now = Date.UTC(2026, 11, 25, 12);
     const sql = { exec: (text: string, ...params: (number | string | null)[]) =>
       db.query(text).all(...params) as Record<string, unknown>[] };
     const budget = new RelayBudget(sql, () => now);
-    const bduCap = 128 * 1024;
-    const perIp = 3 * 1024 * 1024;
+    const perIp = 5 * 1024 * 1024;
     const globalCap = 512 * 1024 * 1024;
     const ip = '192.0.2.1';
     const key = await budget.networkKey(ip);
-    expect(budget.reserve(key, bduCap, 'bdu2k5')).toBeNull();
-    expect(budget.reserve(key, 1, 'bdu2k5')).toBe('ip_bytes');
-    expect(budget.reserve(key, perIp - bduCap, 'hell2k')).toBeNull();
+    expect(budget.reserve(key, perIp)).toBeNull();
+    expect(budget.reserve(key, 1)).toBe('ip_bytes');
     const fullQuotas = Math.floor(globalCap / perIp);
     for (let i = 2; i <= fullQuotas; i++) {
-      expect(budget.reserve(await budget.networkKey(`192.0.2.${i}`), perIp, 'hell2k')).toBeNull();
+      expect(budget.reserve(await budget.networkKey(`192.0.2.${i}`), perIp)).toBeNull();
     }
     const restarted = new RelayBudget(sql, () => now);
     expect(await restarted.networkKey(ip)).toBe(key);
-    expect(restarted.reserve(key, 1, 'hell2k')).toBe('ip_bytes');
+    expect(restarted.reserve(key, 1)).toBe('ip_bytes');
     const lastKey = await restarted.networkKey(`192.0.2.${fullQuotas + 1}`);
-    expect(restarted.reserve(lastKey, globalCap % perIp, 'hell2k')).toBeNull();
-    expect(restarted.reserve(lastKey, 1, 'hell2k')).toBe('global_bytes');
+    expect(restarted.reserve(lastKey, globalCap % perIp)).toBeNull();
+    expect(restarted.reserve(lastKey, 1)).toBe('global_bytes');
     expect(sql.exec('SELECT quota_key FROM relay_daily_usage WHERE quota_key = ?', ip)).toEqual([]);
     now = Date.UTC(2026, 11, 26);
     restarted.prune();
     expect(sql.exec('SELECT quota_key FROM relay_daily_usage')).toEqual([]);
-    expect(restarted.reserve(key, perIp, 'hell2k')).toBeNull();
+    expect(restarted.reserve(key, perIp)).toBeNull();
 
     const tomorrow = Date.UTC(2026, 11, 27);
     db.run('CREATE TABLE relay_daily_budget (day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)');
     db.run('INSERT INTO relay_daily_budget (day, bytes) VALUES (?, ?)', [tomorrow, 512 * 1024 * 1024]);
     now = tomorrow;
     const migrated = new RelayBudget(sql, () => now);
-    expect(migrated.reserve(key, 1, 'bdu2k5')).toBe('global_bytes');
+    expect(migrated.reserve(key, 1)).toBe('global_bytes');
   } finally {
     db.close();
   }

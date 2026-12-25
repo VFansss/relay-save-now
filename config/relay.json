@@ -3,18 +3,16 @@
     "bdu2k5": {
       "enabled": true,
       "maxMessageBytes": 16384,
-      "maxSessionBytes": 65536,
-      "dailyRelayBytesPerIp": 131072
+      "maxSessionBytes": 65536
     },
     "hell2k": {
       "enabled": true,
       "maxMessageBytes": 65536,
-      "maxSessionBytes": 1048576,
-      "dailyRelayBytesPerIp": 3145728
+      "maxSessionBytes": 1048576
     }
   },
   "global": {
-    "dailyRelayBytes": { "perIp": 3145728, "total": 536870912 },
+    "dailyRelayBytes": { "perIp": 5242880, "total": 536870912 },
     "edgeRequestsPerIp": {
       "windowSeconds": 60,
       "maxRequests": 60,

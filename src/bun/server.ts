@@ -57,7 +57,7 @@ export function startServer(o: BunServerOptions): RunningServer {
 
   const port = (code: string): RoomPort => ({
     now,
-    reserveBytes: (networkKey, bytes, gameId) => budget.reserve(networkKey, bytes, gameId),
+    reserveBytes: (networkKey, bytes) => budget.reserve(networkKey, bytes),
     report: r => hub.report(r),
     save: () => {},
     tag: () => {},

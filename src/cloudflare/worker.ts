@@ -157,8 +157,8 @@ export class HubObject extends DurableObject<Env> {
     return this.budget.networkKey(ip);
   }
 
-  async reserveBytes(networkKey: string, bytes: number, gameId: string): Promise<RelayBudgetLimit | null> {
-    const refused = this.budget.reserve(networkKey, bytes, gameId);
+  async reserveBytes(networkKey: string, bytes: number): Promise<RelayBudgetLimit | null> {
+    const refused = this.budget.reserve(networkKey, bytes);
     const pruneAt = this.budget.nextReset;
     if (!refused && this.budgetPruneAt !== pruneAt) {
       this.budgetPruneAt = pruneAt;
@@ -334,8 +334,8 @@ export class RoomObject extends DurableObject<Env> {
   private port() {
     return {
       now: Date.now,
-      reserveBytes: (networkKey: string, bytes: number, gameId: string) =>
-        this.env.HUB.get(this.env.HUB.idFromName(HUB_NAME)).reserveBytes(networkKey, bytes, gameId),
+      reserveBytes: (networkKey: string, bytes: number) =>
+        this.env.HUB.get(this.env.HUB.idFromName(HUB_NAME)).reserveBytes(networkKey, bytes),
       report: (r: RoomReport) => {
         this.reports.push(r);
       },

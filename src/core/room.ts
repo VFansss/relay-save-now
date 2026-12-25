@@ -37,7 +37,7 @@ export interface ConnInfo {
 export interface RoomPort {
   now(): number;
   report(r: RoomReport): void;
-  reserveBytes(networkKey: string, bytes: number, gameId: string): RelayBudgetLimit | null | Promise<RelayBudgetLimit | null>;
+  reserveBytes(networkKey: string, bytes: number): RelayBudgetLimit | null | Promise<RelayBudgetLimit | null>;
   save(state: RoomState): void;
   tag(socket: Socket, info: ConnInfo): void;
   ended(): void;
@@ -301,7 +301,7 @@ export class Room {
     this.forwarding = this.forwarding.then(async () => {
       try {
         if (this.checkLifetime(this.port.now()) || !this.conns.has(from) || !this.conns.has(to)) return;
-        const refused = await this.port.reserveBytes(sender.networkKey, bytes, this.state.scope.gameId);
+        const refused = await this.port.reserveBytes(sender.networkKey, bytes);
         if (refused) {
           this.limit(refused);
           if (refused === 'ip_bytes') return this.drop(from, 'limit');
