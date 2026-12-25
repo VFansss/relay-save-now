@@ -43,19 +43,23 @@ version and registered game. It aggregates size without storing the payload.
 
 ## Environment variables
 
-GitHub entries go under **Settings → Environments → production**. Worker
-secrets go under **Workers & Pages → Worker → Settings → Variables and Secrets**.
-For local development, use a gitignored `.dev.vars` file for Worker secrets.
+**GH** means GitHub **Settings → Environments → production**. **CF** means
+Cloudflare **Workers & Pages → Worker → Settings → Variables and Secrets**.
+**Local** means a gitignored `.dev.vars` for Wrangler or shell environment
+variables for Bun. GitHub Actions uses its credentials to deploy. It does not
+copy runtime secrets to Cloudflare.
 
-| # | Name | Where | Required for | Value |
-| ---: | --- | --- | --- | --- |
-| 1 | `CLOUDFLARE_ACCOUNT_ID` | GitHub variable | Deploy | Target Cloudflare account ID |
-| 2 | `CLOUDFLARE_API_TOKEN` | GitHub secret | Deploy | **Edit Cloudflare Workers** token scoped to the target account and any managed zones |
-| 3 | `RELAY_TICKET_SECRET` | Worker secret or local Bun environment | Room creation and joins | Random secret of at least 32 bytes shared with the ticket issuer |
-| 4 | `MONITOR_TOKEN` | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
-| 5 | `RELAY_DB` | Local Bun environment | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
-| 6 | `RELAY_CONFIG` | Local Bun environment | Optional config override | Defaults to `config/legacy.json` |
-| 7 | `HOST`, `PORT` | Local Bun environment | Optional listen address | Defaults to `127.0.0.1:8787` |
-| 8 | `TRUST_PROXY`, `TICK_MS` | Local Bun environment | Optional runtime tuning | Trust proxy headers only behind a trusted proxy. `TICK_MS` overrides the room timer interval. |
-| 9 | `TELEGRAM_BOT_TOKEN` | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
-| 10 | `TELEGRAM_CHAT_ID` | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
+| # | Name | Where | Set as | Used for | Value |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | `CLOUDFLARE_ACCOUNT_ID` | GH | Environment variable | Deploy | Target Cloudflare account ID |
+| 2 | `CLOUDFLARE_API_TOKEN` | GH | Environment secret | Deploy | **Edit Cloudflare Workers** token scoped to the target account and any managed zones |
+| 3 | `RELAY_TICKET_SECRET` | CF + ticket issuer, or local for development | Worker secret and issuer secret | Room creation and joins | Random secret of at least 32 bytes. Use the same value in the relay and issuer for each environment. |
+| 4 | `MONITOR_TOKEN` | CF or local | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
+| 5 | `RELAY_DB` | Local (Bun) | Variable | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
+| 6 | `RELAY_CONFIG` | Local (Bun) | Variable | Optional config override | Defaults to `config/legacy.json` |
+| 7 | `HOST` | Local (Bun) | Variable | Optional bind address | Defaults to `127.0.0.1` |
+| 8 | `PORT` | Local (Bun) | Variable | Optional listen port | Defaults to `8787` |
+| 9 | `TRUST_PROXY` | Local (Bun) | Variable | Optional proxy support | Set to `1` only behind a trusted proxy |
+| 10 | `TICK_MS` | Local (Bun) | Variable | Optional room timer interval | Defaults to `5000` milliseconds |
+| 11 | `TELEGRAM_BOT_TOKEN` | CF | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
+| 12 | `TELEGRAM_CHAT_ID` | CF | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
