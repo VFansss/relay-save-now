@@ -2,7 +2,7 @@
 
 ## Status and intent
 
-The standalone relay carries the Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the account-free, game-scoped API. `config/relay.json` defines the active game registry and traffic limits. Game cutover and Telegram are pending.
+The standalone relay carries the Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the account-free, game-scoped API. `config/relay.json` defines the active game registry and traffic limits. Game cutover is pending. Telegram alerts become active when both Worker secrets are configured.
 
 Use the shared relay as a standalone service so games can integrate using its URL, registered game ID, and published contract. Keep the player-facing Memory Card Sync label and preserve compatible client behavior and existing deployment URLs during migration where feasible. The standalone service exposes Memory Card Sync and its monitor.
 
@@ -21,7 +21,7 @@ The public integration surface is the HTTP API and the versioned WebSocket proto
 
 Smart Bomb's 166 local copies were all the same size, with gzip output between 322 and 400 bytes. Sync sends BOMBSAVE.BIN alone. Work Time Fun syncs BH2000.BIN, whose size comes from hell2k/SAVEDATA.md. No local copy was available. Relay estimates include nested Base64. Session caps allow one uncompressed transfer in each direction.
 
-Enforce 5 MiB per sender IP across games and 512 MiB across the service per UTC day. Reserve UTF-8 WebSocket bytes before forwarding in either direction and record forwarded bytes separately in the monitor. Store daily IP counters under keyed pseudonyms and prune expired counters after the UTC day ends. Keep recipient confirmations separate from measured bytes. Threshold alerts at 70% are pending.
+Enforce 5 MiB per sender IP across games and 512 MiB across the service per UTC day. Reserve UTF-8 WebSocket bytes before forwarding in either direction and record forwarded bytes separately in the monitor. Store daily IP counters under keyed pseudonyms and prune expired counters after the UTC day ends. Keep recipient confirmations separate from measured bytes. Alert at 70% of the global daily byte budget and on the next UTC reset after an alert.
 
 ## Access and abuse controls
 
@@ -34,7 +34,7 @@ Enforce 5 MiB per sender IP across games and 512 MiB across the service per UTC 
 
 - The secret monitor token is the sole dashboard credential. Verify it server-side for dashboard access, metrics reads, and test sends. Only the credential prompt is visible before authentication. A shared token does not identify an individual operator.
 - Group metrics by server-validated game and stable API operation. Use OpenAPI operation IDs for HTTP and stable IDs for WebSocket operations. Track unattributed rejections. Provide filters for game, operation, and time range, plus charts for traffic, errors, latency, concurrent sessions, relay bytes, quotas, and refusal reasons.
-- Send one access alert per authenticated dashboard opening. Deduplicate retries. Polling should never send alerts. Send threshold and recovery alerts grouped by game and operation, outside the transfer path.
+- Send one access alert per authenticated dashboard opening. Deduplicate retries. Polling does not send alerts. The global WebSocket quota alert includes a forwarded-byte breakdown by game. Alarms deliver quota and recovery alerts outside the transfer path.
 - Add an authenticated test button with optional plain text. The proposed limit is 500 characters and three tests per minute per Worker. Show delivery status in the monitor.
 - Send directly from the TypeScript Worker to a predefined Telegram chat. Keep TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in Worker Secrets and out of logs, responses, repo files, and browser code. The Telegram request URL contains the bot token. Apprise was considered. The owner has no instance, and the agreed direction is the direct Telegram integration.
 

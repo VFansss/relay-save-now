@@ -2,24 +2,29 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import raw from '../../config/legacy.json';
-import { mapServerConfig, type RawServerConfig, type RoomKind } from '../core/config';
-import { CORS, HEALTH, readRoomRequest, relayRoute, roomAnswer, roomPath } from '../core/http';
+import { dailyRelayBytes, mapServerConfig, type RawServerConfig, type RoomKind } from '../core/config';
+import { CORS, HEALTH, readJsonBody, readRoomRequest, relayRoute, roomAnswer, roomPath } from '../core/http';
 import { Hub } from '../core/hub';
 import type { LimitKind } from '../core/limits';
 import { Monitor, type Sql } from '../core/monitor';
 import { monitorGate, monitorRequest, type ApiAnswer } from '../core/monitor-api';
 import { roomId, type RelayScope } from '../core/protocol';
 import { RelayBudget, type RelayBudgetLimit } from '../core/relay-budget';
+import { ALERT_THRESHOLD, TelegramNotifications } from '../core/telegram';
 import { Room, type ConnInfo, type RoomReport, type RoomState, type Socket } from '../core/room';
 
 const cfg = mapServerConfig(raw as RawServerConfig);
 const HUB_NAME = 'hub';
 const SWEEP_MS = 3_600_000;
+const DAY_MS = 86_400_000;
+const ALERT_DELAY_MS = 60_000;
 
 interface Env {
   HUB: DurableObjectNamespace<HubObject>;
   ROOMS: DurableObjectNamespace<RoomObject>;
   MONITOR_TOKEN?: string;
+  TELEGRAM_BOT_TOKEN?: string;
+  TELEGRAM_CHAT_ID?: string;
   LIMITER?: RateLimit;
 }
 
@@ -28,6 +33,10 @@ const respond = (a: ApiAnswer): Response =>
     status: a.status,
     headers: { ...CORS, 'Content-Type': a.type, 'Cache-Control': 'no-store' },
   });
+
+const NO_CONTENT = { status: 204, type: 'text/plain', body: '' };
+const error = (status: number, code: string): ApiAnswer => ({ status, type: 'application/json', body: JSON.stringify({ error: code }) });
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -111,7 +120,8 @@ export class HubObject extends DurableObject<Env> {
   private readonly hub: Hub;
   private readonly sql: Sql;
   private readonly budget: RelayBudget;
-  private budgetPruneAt = 0;
+  private readonly telegram: TelegramNotifications;
+  private nextAlarmAt = 0;
   private lastSweep = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -123,6 +133,7 @@ export class HubObject extends DurableObject<Env> {
     this.sql.exec('CREATE TABLE IF NOT EXISTS active_rooms (id TEXT PRIMARY KEY, allocation TEXT NOT NULL, expires_at INTEGER NOT NULL)');
     this.sql.exec('CREATE INDEX IF NOT EXISTS active_rooms_expiry ON active_rooms (expires_at)');
     this.budget = new RelayBudget(this.sql, Date.now);
+    this.telegram = new TelegramNotifications(this.sql, env.TELEGRAM_BOT_TOKEN, env.TELEGRAM_CHAT_ID);
     const monitor = new Monitor(this.sql, cfg.monitor, Date.now);
     this.hub = new Hub(
       cfg,
@@ -159,22 +170,38 @@ export class HubObject extends DurableObject<Env> {
 
   async reserveBytes(networkKey: string, bytes: number): Promise<RelayBudgetLimit | null> {
     const refused = this.budget.reserve(networkKey, bytes);
-    const pruneAt = this.budget.nextReset;
-    if (!refused && this.budgetPruneAt !== pruneAt) {
-      this.budgetPruneAt = pruneAt;
-      try {
-        await this.ctx.storage.setAlarm(pruneAt);
-      } catch (error) {
-        this.budgetPruneAt = 0;
-        throw error;
-      }
+    if (!refused) {
+      const next = this.telegram.enabled ? Date.now() + ALERT_DELAY_MS : this.budget.nextReset;
+      this.ctx.waitUntil(this.scheduleAlarm(next).catch(() => undefined));
     }
     return refused;
   }
 
+  private async scheduleAlarm(time: number): Promise<void> {
+    const at = Math.min(time, this.budget.nextReset);
+    if (this.nextAlarmAt && this.nextAlarmAt <= at) return;
+    this.nextAlarmAt = at;
+    try {
+      await this.ctx.storage.setAlarm(at);
+    } catch (err) {
+      if (this.nextAlarmAt === at) this.nextAlarmAt = 0;
+      throw err;
+    }
+  }
+
   override async alarm(): Promise<void> {
+    this.nextAlarmAt = 0;
     this.budget.prune();
-    this.budgetPruneAt = 0;
+    const bytes = this.budget.usageToday;
+    const nextReset = this.budget.nextReset;
+    const limit = dailyRelayBytes.total;
+    const games = this.telegram.enabled && bytes >= limit * ALERT_THRESHOLD
+      ? this.hub.monitor.live().relayUsage.filter(row => row.gameId && row.bytes > 0)
+        .map(row => `${row.gameId} (${row.apiVersion}): ${row.bytes} bytes`).join(', ')
+      : '';
+    const sent = await this.telegram.checkQuota(nextReset - DAY_MS, bytes, limit, games);
+    if (!sent) await this.scheduleAlarm(Date.now() + 5 * ALERT_DELAY_MS);
+    else if (bytes > 0) await this.scheduleAlarm(nextReset);
   }
 
   cancelRoom(code: string): void {
@@ -195,6 +222,14 @@ export class HubObject extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+    if (url.pathname === '/monitor/api/notifications/open' || url.pathname === '/monitor/api/notifications/test') {
+      const door = monitorGate(url.pathname, request.headers.get('Authorization'), this.env.MONITOR_TOKEN);
+      if (door) return respond(door);
+      if (request.method !== 'POST') return respond(error(405, 'method'));
+      const opening = url.pathname.endsWith('/open');
+      this.hub.monitor.countRequest(opening ? 'monitor.notification_open.navigation' : 'monitor.notification_test.manual_test');
+      return respond(await this.notificationRequest(request, opening));
+    }
     const a = monitorRequest(
       url.pathname,
       n => url.searchParams.get(n),
@@ -203,6 +238,29 @@ export class HubObject extends DurableObject<Env> {
       this.env.MONITOR_TOKEN,
     );
     return respond(a ?? { status: 404, type: 'application/json', body: '{"error":"not_found"}' });
+  }
+
+  private async notificationRequest(request: Request, opening: boolean): Promise<ApiAnswer> {
+    if (!this.telegram.enabled) return opening ? NO_CONTENT : error(503, 'telegram_disabled');
+    const parsed = await readJsonBody(request, 8192);
+    if ('status' in parsed) return parsed;
+    const body = parsed.value;
+    if (opening) {
+      if (!isRecord(body) || typeof body.id !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(body.id)) {
+        return error(400, 'opening_id');
+      }
+      if (this.telegram.claimOpening(body.id)) {
+        this.ctx.waitUntil(this.telegram.send('relay-save-now · Monitor opened with a valid token.'));
+      }
+      return NO_CONTENT;
+    }
+    if (body !== undefined && (!isRecord(body) || Object.keys(body).some(key => key !== 'text') ||
+        (body.text !== undefined && (typeof body.text !== 'string' || Array.from(body.text).length > 500)))) {
+      return error(400, 'test_text');
+    }
+    if (!this.telegram.claimTest()) return error(429, 'telegram_rate');
+    const text = isRecord(body) && typeof body.text === 'string' ? body.text.trim() : '';
+    return await this.telegram.send(text || 'relay-save-now · Test notification.') ? NO_CONTENT : error(502, 'telegram_delivery');
   }
 }
 

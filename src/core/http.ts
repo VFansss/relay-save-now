@@ -58,10 +58,16 @@ export function relayRoute(url: URL): { path: string; version: number; scope: Re
 const MAX_CREATE_BODY_BYTES = 1024;
 
 export async function readRoomRequest(request: Request): Promise<NonNullable<ReturnType<typeof parseCreateRoomBody>> | ApiAnswer> {
+  const parsed = await readJsonBody(request, MAX_CREATE_BODY_BYTES);
+  if ('status' in parsed) return parsed;
+  return parseCreateRoomBody(parsed.value) ?? json(400, { error: 'bad_request' });
+}
+
+export async function readJsonBody(request: Request, maxBytes: number): Promise<{ value: unknown } | ApiAnswer> {
   const body = request.body;
-  if (!body) return { kind: 'memory-card' };
+  if (!body) return { value: undefined };
   const reader = body.getReader();
-  const bytes = new Uint8Array(MAX_CREATE_BODY_BYTES);
+  const bytes = new Uint8Array(maxBytes);
   let length = 0;
   try {
     for (;;) {
@@ -75,7 +81,7 @@ export async function readRoomRequest(request: Request): Promise<NonNullable<Ret
       length += value.byteLength;
     }
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
-    return parseCreateRoomBody(text.trim() ? JSON.parse(text) : undefined) ?? json(400, { error: 'bad_request' });
+    return { value: text.trim() ? JSON.parse(text) : undefined };
   } catch {
     return json(400, { error: 'bad_json' });
   } finally {

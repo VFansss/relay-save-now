@@ -24,7 +24,9 @@ h1 { font-size: 20px; margin: 0; }
 .tools details { position: relative; }
 .tools summary { list-style: none; text-align: center; min-width: 36px; }
 .tools summary::-webkit-details-marker { display: none; }
-.tools details button { position: absolute; z-index: 3; right: 0; top: calc(100% + 6px); white-space: nowrap; }
+.tools-panel { position: absolute; z-index: 3; right: 0; top: calc(100% + 6px); width: min(280px, calc(100vw - 32px)); padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+.tools-panel form { display: grid; margin: 0 0 10px; }
+.tools-panel p { margin: 0 0 10px; }
 nav { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
 button, .tools summary { font: inherit; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); color: var(--ink); cursor: pointer; }
 button:disabled { opacity: .6; cursor: default; }
@@ -62,7 +64,14 @@ form input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-rad
     <button id="refresh-now" type="button">Refresh</button>
     <details id="settings">
       <summary aria-label="Monitor settings" title="Monitor settings">⋯</summary>
-      <button id="logout" type="button">Forget token</button>
+      <div class="tools-panel">
+        <form id="telegram-test">
+          <input id="telegram-text" type="text" aria-label="Optional Telegram test message" placeholder="Optional test message" maxlength="500">
+          <button id="telegram-send">Send Telegram test</button>
+        </form>
+        <p id="telegram-status" role="status" hidden></p>
+        <button id="logout" type="button">Forget token</button>
+      </div>
     </details>
   </div>
 </header>
@@ -87,7 +96,7 @@ form input { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-rad
 <script>
 const KEY = 'hell2k-monitor-token';
 const GAMES = ${JSON.stringify(games).replace(/</g, '\u003c')};
-let tab = 'live', timer = null, pending = null;
+let tab = 'live', timer = null, pending = null, opening = null;
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const num = n => (n || 0).toLocaleString('en');
@@ -96,6 +105,17 @@ async function api(path, token, signal) {
   const r = await fetch('/monitor/api/' + path, { headers: { Authorization: 'Bearer ' + token }, signal });
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
   return r.json();
+}
+function sendNotification(action, body, token) {
+  return fetch('/monitor/api/notifications/' + action, {
+    method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+}
+function announceOpening(token) {
+  if (opening || !globalThis.crypto?.randomUUID) return;
+  opening = crypto.randomUUID();
+  void sendNotification('open', { id: opening }, token).catch(() => undefined);
 }
 const card = (label, value) => '<div class="card"><b>' + value + '</b><span>' + label + '</span></div>';
 const gameName = id => Object.hasOwn(GAMES, id) ? GAMES[id].name : id || 'Unattributed';
@@ -112,8 +132,10 @@ function renderRelayUsage(usage, period) {
 }
 function renderRequestActivity(activity) {
   const operations = { createRoom: 'Create room', joinRoom: 'WebSocket upgrade', historical: 'Relay · previous totals',
-    live: 'Monitor · live', summary: 'Monitor · summary', events: 'Monitor · events' };
-  const sources = { refresh: 'Manual refresh', navigation: 'Open or change view', poll: 'Auto-refresh', other: 'Other API read' };
+    live: 'Monitor · live', summary: 'Monitor · summary', events: 'Monitor · events',
+    notification_open: 'Telegram · opening alert', notification_test: 'Telegram · test' };
+  const sources = { refresh: 'Manual refresh', navigation: 'Open or change view', poll: 'Auto-refresh',
+    other: 'Other API read', manual_test: 'Manual test' };
   const rows = activity.map(row => {
     const [, op, source] = row.operation.split('.');
     return '<tr><td>' + esc(operations[op] || op) + '</td><td>' + esc(sources[source] || '—')
@@ -185,6 +207,7 @@ async function refresh(source) {
     const statsPath = range === 'live' ? 'live?source=' : 'summary?range=' + range + '&source=';
     const stats = await api(statsPath + source, token, request.signal);
     if (request.signal.aborted) return;
+    announceOpening(token);
     $('view').innerHTML = range === 'live' ? renderLive(stats) : renderSummary(stats);
     $('events').innerHTML = '<tr><th>When (UTC)</th><th>Event</th><th>Detail</th></tr>'
       + (ev.length
@@ -229,7 +252,7 @@ function start(error = '') {
   $('tools').hidden = !has;
   $('settings').open = false;
   if (has) show(tab);
-  else stopRefresh();
+  else { opening = null; stopRefresh(); }
 }
 $('login').addEventListener('submit', e => {
   e.preventDefault();
@@ -238,6 +261,30 @@ $('login').addEventListener('submit', e => {
   $('token').value = '';
   localStorage.setItem(KEY, token);
   start();
+});
+$('telegram-test').addEventListener('submit', async e => {
+  e.preventDefault();
+  const token = localStorage.getItem(KEY);
+  if (!token) return;
+  const button = $('telegram-send');
+  const status = $('telegram-status');
+  button.disabled = true;
+  status.hidden = false;
+  status.textContent = 'Sending…';
+  try {
+    const r = await sendNotification('test', { text: $('telegram-text').value }, token);
+    if (r.status === 401 && localStorage.getItem(KEY) === token) {
+      localStorage.removeItem(KEY);
+      start('Invalid monitor token');
+    }
+    const messages = { 204: 'Telegram accepted the message.', 404: 'Telegram is unavailable in this runtime.',
+      429: 'Too many tests. Try again in a minute.', 503: 'Configure the Telegram Worker secrets first.' };
+    status.textContent = messages[r.status] || 'Telegram delivery failed.';
+  } catch {
+    status.textContent = 'Telegram delivery failed.';
+  } finally {
+    button.disabled = false;
+  }
 });
 $('logout').addEventListener('click', () => { localStorage.removeItem(KEY); start(); });
 $('refresh-now').addEventListener('click', () => refresh('refresh'));

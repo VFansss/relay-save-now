@@ -205,6 +205,48 @@ paths:
           $ref: '#/components/responses/MonitorDisabled'
         '429':
           $ref: '#/components/responses/RateLimited'
+  /monitor/api/notifications/open:
+    post:
+      operationId: notifyMonitorOpening
+      security: [{ MonitorToken: [] }]
+      description: Register one authenticated dashboard opening, independently of polling and refreshes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id: { type: string, format: uuid }
+      responses:
+        '204': { description: Opening registered or already seen. }
+        '400': { description: Invalid opening ID. }
+        '401': { $ref: '#/components/responses/MonitorUnauthorized' }
+        '404': { $ref: '#/components/responses/MonitorDisabled' }
+        '413': { description: Notification request body exceeds 8192 bytes. }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /monitor/api/notifications/test:
+    post:
+      operationId: sendTelegramTest
+      security: [{ MonitorToken: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                text: { type: string, maxLength: 500 }
+      responses:
+        '204': { description: Telegram accepted the test message. }
+        '400': { description: Invalid test message. }
+        '401': { $ref: '#/components/responses/MonitorUnauthorized' }
+        '404': { $ref: '#/components/responses/MonitorDisabled' }
+        '413': { description: Notification request body exceeds 8192 bytes. }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '502': { description: Telegram delivery failed. }
+        '503': { description: Telegram secrets are unavailable. }
 components:
   schemas:
     MonitorUsageResponse:

@@ -7,6 +7,7 @@ import { mapServerConfig, type RawServerConfig } from '../src/core/config';
 import { monitorGate, monitorRequest } from '../src/core/monitor-api';
 import { Monitor } from '../src/core/monitor';
 import { RelayBudget } from '../src/core/relay-budget';
+import { TelegramNotifications } from '../src/core/telegram';
 import {
   normalizeRoomCode,
   pairCodeFromId,
@@ -274,6 +275,39 @@ test('builds the chart from game traffic and keeps monitor reads out of request 
     upgraded.prune();
     expect(upgraded.summary('30d').totals.requests).toBe(0);
     expect(new Monitor(sql, baseCfg.monitor, () => now).summary('all').relayUsage).toEqual(totals.relayUsage);
+  } finally {
+    db.close();
+  }
+});
+
+test('limits Telegram tests, deduplicates openings and sends quota threshold and recovery once', async () => {
+  const db = new Database(':memory:');
+  try {
+    const sql = { exec: (text: string, ...params: (number | string | null)[]) =>
+      db.query(text).all(...params) as Record<string, unknown>[] };
+    let now = Date.UTC(2026, 11, 25);
+    const delivered: string[] = [];
+    const fakeFetch = async (_url: string, init: RequestInit) => {
+      const { chat_id, text } = JSON.parse(String(init?.body)) as { chat_id: string; text: string };
+      expect(chat_id).toBe('42');
+      delivered.push(text);
+      return Response.json({ ok: true });
+    };
+    const telegram = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, fakeFetch);
+    expect(telegram.claimOpening('id')).toBe(true);
+    expect(telegram.claimOpening('id')).toBe(false);
+    expect(Array.from({ length: 4 }, () => telegram.claimTest())).toEqual([true, true, true, false]);
+    now += 60_000;
+    expect(telegram.claimTest()).toBe(true);
+    const day = Date.UTC(2026, 11, 25);
+    await telegram.checkQuota(day, 69, 100, '');
+    await telegram.checkQuota(day, 70, 100, 'hell2k: 70 bytes');
+    await telegram.checkQuota(day, 90, 100, '');
+    await telegram.checkQuota(day + 86_400_000, 0, 100, '');
+    await telegram.checkQuota(day + 86_400_000, 0, 100, '');
+    expect(delivered).toHaveLength(2);
+    expect(delivered[0]).toContain('70%');
+    expect(delivered[1]).toContain('reset');
   } finally {
     db.close();
   }

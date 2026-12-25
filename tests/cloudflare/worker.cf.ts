@@ -101,6 +101,10 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
     expect((await fetch(`${BASE}/v1/games/unregistered/health`)).status).toBe(404);
     await expect(openWs(`${WS_BASE}${root}/rooms/K7M4QP`)).rejects.toThrow('ws open failed');
     expect((await fetch(`${BASE}/monitor/api/live`)).status).toBe(401);
+    expect((await fetch(`${BASE}/monitor/api/notifications/test`, { method: 'POST' })).status).toBe(401);
+    expect((await fetch(`${BASE}/monitor/api/notifications/test`, {
+      method: 'POST', headers: { Authorization: `Bearer ${TOKEN}` },
+    })).status).toBe(503);
     const paired = await Promise.all([create('hell2k'), create('hell2k')]);
     expect(paired.map(room => room.role).sort()).toEqual(['guest', 'host']);
     const created = paired.find(room => room.role === 'host')!;

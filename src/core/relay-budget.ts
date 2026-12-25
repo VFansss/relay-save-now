@@ -59,6 +59,10 @@ export class RelayBudget {
     return this.day + DAY;
   }
 
+  get usageToday(): number {
+    return Number(this.sql.exec('SELECT bytes FROM relay_daily_usage WHERE day = ? AND quota_key = ?', this.day, GLOBAL_KEY)[0]?.bytes ?? 0);
+  }
+
   private get day(): number {
     return Math.floor(this.now() / DAY) * DAY;
   }
