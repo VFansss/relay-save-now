@@ -297,6 +297,15 @@ test('limits Telegram tests, deduplicates openings and sends quota threshold and
     expect(new TelegramNotifications(sql, 'bot123:fake_test_key', '42').configurationError).toBe('telegram_bot_token_format');
     expect(new TelegramNotifications(sql, '123:fake_test_key', undefined).configurationError).toBe('telegram_chat_id_missing');
     expect(new TelegramNotifications(sql, '123:fake_test_key', 'invalid').configurationError).toBe('telegram_chat_id_format');
+    const rejection = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, async () =>
+      Response.json({ ok: false, description: 'Unauthorized' }, { status: 401 }));
+    expect(await rejection.send('test')).toBe('telegram_token_rejected');
+    const missingChat = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, async () =>
+      Response.json({ ok: false, description: 'Bad Request: chat not found' }, { status: 400 }));
+    expect(await missingChat.send('test')).toBe('telegram_chat_unreachable');
+    const invalidResponse = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, async () =>
+      new Response('Forbidden', { status: 403 }));
+    expect(await invalidResponse.send('test')).toBe('telegram_invalid_response');
     const telegram = new TelegramNotifications(sql, ' 123:fake_test_key\r\n', 42, () => now, fakeFetch);
     expect(telegram.claimOpening('id')).toBe(true);
     expect(telegram.claimOpening('id')).toBe(false);

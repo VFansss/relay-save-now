@@ -245,7 +245,16 @@ paths:
         '404': { $ref: '#/components/responses/MonitorDisabled' }
         '413': { description: Notification request body exceeds 8192 bytes. }
         '429': { $ref: '#/components/responses/RateLimited' }
-        '502': { description: Telegram delivery failed. }
+        '502':
+          description: Telegram delivery failed. The response exposes only a normalized error code.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [error]
+                properties:
+                  error:
+                    enum: [telegram_token_rejected, telegram_chat_unreachable, telegram_upstream_rate_limit, telegram_timeout, telegram_invalid_response, telegram_unreachable, telegram_delivery]
         '503':
           description: A Telegram setting is missing or malformed on the deployed Worker.
           content:

@@ -261,7 +261,8 @@ export class HubObject extends DurableObject<Env> {
     }
     if (!this.telegram.claimTest()) return error(429, 'telegram_rate');
     const text = isRecord(body) && typeof body.text === 'string' ? body.text.trim() : '';
-    return await this.telegram.send(text || 'relay-save-now · Test notification.') ? NO_CONTENT : error(502, 'telegram_delivery');
+    const deliveryError = await this.telegram.send(text || 'relay-save-now · Test notification.');
+    return deliveryError ? error(502, deliveryError) : NO_CONTENT;
   }
 }
 

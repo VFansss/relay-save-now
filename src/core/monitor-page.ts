@@ -278,17 +278,22 @@ $('telegram-test').addEventListener('submit', async e => {
       start('Invalid monitor token');
     }
     const messages = { 204: 'Telegram accepted the message.', 404: 'Telegram is unavailable in this runtime.',
-      429: 'Too many tests. Try again in a minute.',
-      502: 'Telegram delivery failed. Check the BotFather token and chat ID. For a private chat, send /start to the bot first.' };
-    if (r.status === 503) {
+      429: 'Too many tests. Try again in a minute.' };
+    if (r.status === 503 || r.status === 502) {
       const { error } = await r.json();
       const hints = {
         telegram_bot_token_missing: 'TELEGRAM_BOT_TOKEN is missing from the deployed Worker.',
         telegram_bot_token_format: 'TELEGRAM_BOT_TOKEN must contain the raw BotFather token (digits:token).',
         telegram_chat_id_missing: 'TELEGRAM_CHAT_ID is missing from the deployed Worker.',
-        telegram_chat_id_format: 'TELEGRAM_CHAT_ID must be a numeric chat ID or a public @username.'
+        telegram_chat_id_format: 'TELEGRAM_CHAT_ID must be a numeric chat ID or a public @username.',
+        telegram_token_rejected: 'Telegram rejected the token used by this Worker.',
+        telegram_chat_unreachable: 'Telegram could not reach this chat. Check the chat ID and send /start to this bot.',
+        telegram_upstream_rate_limit: 'Telegram is rate-limiting this bot. Try again later.',
+        telegram_timeout: 'The Worker timed out waiting for Telegram.',
+        telegram_invalid_response: 'The Worker received an unexpected response from the Telegram endpoint.',
+        telegram_unreachable: 'The Worker could not connect to Telegram.'
       };
-      status.textContent = Object.hasOwn(hints, error) ? hints[error] : 'Check the Telegram settings on the deployed Worker.';
+      status.textContent = Object.hasOwn(hints, error) ? hints[error] : 'Telegram delivery failed.';
       return;
     }
     status.textContent = messages[r.status] || 'Telegram delivery failed.';

@@ -47,21 +47,28 @@ export class TelegramNotifications {
     return this.sql.exec('INSERT INTO telegram_tests (at) SELECT ? WHERE (SELECT COUNT(*) FROM telegram_tests) < 3 RETURNING at', now).length === 1;
   }
 
-  async send(text: string): Promise<boolean> {
-    if (!this.enabled) return false;
+  async send(text: string): Promise<string | null> {
+    if (!this.enabled) return 'telegram_unconfigured';
+    const deadline = AbortSignal.timeout(8000);
     try {
       const response = await this.request(`https://api.telegram.org/bot${this.token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: this.chatId, text, link_preview_options: { is_disabled: true } }),
         redirect: 'error',
-        signal: AbortSignal.timeout(8000),
+        signal: deadline,
       });
-      if (!response.ok) return false;
-      const result = await response.json() as { ok?: boolean };
-      return result.ok === true;
+      const result = await response.json().catch(() => null) as { ok?: boolean; description?: string } | null;
+      if (response.ok && result?.ok === true) return null;
+      if (result?.ok !== false) return deadline.aborted ? 'telegram_timeout' : 'telegram_invalid_response';
+      if (response.status === 401 || response.status === 404) return 'telegram_token_rejected';
+      if (response.status === 403 || (response.status === 400 && result.description?.includes('chat not found'))) {
+        return 'telegram_chat_unreachable';
+      }
+      if (response.status === 429) return 'telegram_upstream_rate_limit';
+      return 'telegram_delivery';
     } catch {
-      return false;
+      return deadline.aborted ? 'telegram_timeout' : 'telegram_unreachable';
     }
   }
 
@@ -69,13 +76,13 @@ export class TelegramNotifications {
     if (!this.enabled) return true;
     const activeDay = this.sql.exec('SELECT day FROM telegram_quota WHERE id = 1')[0]?.day;
     if (typeof activeDay === 'number' && activeDay < day) {
-      if (!await this.send('relay-save-now · WebSocket relay budget reset for the new UTC day.')) return false;
+      if (await this.send('relay-save-now · WebSocket relay budget reset for the new UTC day.')) return false;
       this.sql.exec('DELETE FROM telegram_quota WHERE id = 1');
     }
     if (activeDay === day || bytes < limit * ALERT_THRESHOLD) return true;
     const percentage = Math.floor(bytes / limit * 100);
     const detail = games ? `\nForwarded by game: ${games}` : '';
-    if (!await this.send(`relay-save-now · WebSocket relay has used ${percentage}% of its daily byte budget (${bytes} / ${limit} bytes).${detail}`)) return false;
+    if (await this.send(`relay-save-now · WebSocket relay has used ${percentage}% of its daily byte budget (${bytes} / ${limit} bytes).${detail}`)) return false;
     this.sql.exec('INSERT OR REPLACE INTO telegram_quota (id, day) VALUES (1, ?)', day);
     return true;
   }
