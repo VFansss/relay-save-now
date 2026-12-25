@@ -7,6 +7,17 @@ import type { RoomKind } from './config';
 
 export const RELAY_VERSION = 1;
 
+export interface RelayScope {
+  readonly apiVersion: 'legacy' | `v${number}`;
+  readonly gameId: string | null;
+}
+
+export const LEGACY_SCOPE: RelayScope = { apiVersion: 'legacy', gameId: null };
+
+export function roomId(code: string, scope?: RelayScope): string {
+  return scope?.gameId ? `${scope.apiVersion}/${scope.gameId}/${code}` : code;
+}
+
 export type CloseReason =
   | 'host_left'
   | 'expired'

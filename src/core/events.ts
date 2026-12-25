@@ -1,6 +1,7 @@
 // Monitor event & metric shapes. Strictly zero PII: no IPs, player names, or save bytes.
 
 import type { RoomKind } from './config';
+import type { RelayScope } from './protocol';
 
 export type MonitorEventKind =
   | 'room_open'
@@ -38,6 +39,7 @@ export interface RoomLive {
 
 export interface RoomReport {
   readonly room: string;
+  readonly scope: RelayScope;
   readonly at: number;
   readonly counts: Counts;
   readonly events: readonly MonitorEvent[];

@@ -75,6 +75,14 @@ function meter(used, soft, limit) {
   const color = used >= soft ? 'var(--bad)' : p > 50 ? 'var(--warn)' : 'var(--ok)';
   return '<div class="meter"><i style="width:' + p.toFixed(1) + '%;background:' + color + '"></i></div>';
 }
+function renderRelayUsage(usage, period) {
+  const rows = usage.map(row => '<tr><td>' + esc(row.apiVersion === 'legacy' ? 'v1 (legacy URL)' : row.apiVersion)
+    + '</td><td>' + esc(row.gameId || 'Unattributed') + '</td><td class="n">' + num(row.requests)
+    + '</td><td class="n">' + num(row.bytes) + '</td></tr>').join('');
+  return '<table><caption>Relay usage · ' + period + '</caption>'
+    + '<tr><th>API version</th><th>Game</th><th>Requests</th><th>Relayed bytes</th></tr>'
+    + (rows || '<tr><td colspan="4" class="muted">No relay activity yet</td></tr>') + '</table>';
+}
 function renderLive(l) {
   const pct = Math.round((l.requestsToday / Math.max(1, l.providerLimit)) * 100);
   return '<div class="cards">'
@@ -83,7 +91,7 @@ function renderLive(l) {
     + card('guests connected', num(l.guests))
     + card('direct / relay', num(l.direct) + ' / ' + num(l.relay))
     + card('requests today · ' + pct + '% of ' + num(l.providerLimit) + ' (soft cap ' + num(l.softLimit) + ')', num(l.requestsToday), meter(l.requestsToday, l.softLimit, l.providerLimit))
-    + '</div>';
+    + '</div>' + renderRelayUsage(l.relayUsage, 'Today (UTC)');
 }
 function renderSummary(s) {
   const t = s.totals;
@@ -107,6 +115,7 @@ function renderSummary(s) {
     + '</div>'
     + '<p class="muted">Requests per ' + (s.range === 'day' ? 'hour (UTC)' : 'day (UTC)') + '</p>'
     + '<div class="chart">' + bars + '</div>'
+    + renderRelayUsage(s.relayUsage, { day: 'Today (UTC)', '7d': '7 days', '30d': '30 days' }[s.range])
     + '<table><tr><th>Metric</th><th class="n">Total</th></tr>' + (rows || '<tr><td colspan="2" class="muted">No activity yet</td></tr>') + '</table>';
 }
 async function refresh() {

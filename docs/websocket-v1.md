@@ -1,10 +1,10 @@
 # Memory Card Sync WebSocket v1
 
 Use the [HTTP contract](../openapi.yaml) to create a room. Both devices connect
-to `/v1/rooms/{code}` with a WebSocket upgrade. The host adds `?key=<hostKey>`.
-Existing clients can use `/rooms/{code}?v=1` and append `&key=<hostKey>` for the
-host. URL versions change for incompatible API changes. Existing aliases keep
-their v1 behavior.
+to `/v1/games/{gameId}/rooms/{code}` with a WebSocket upgrade. The host adds
+`?key=<hostKey>`. Both peers use the same game and API version as the room
+creator. The unscoped `/v1/rooms/{code}` and `/rooms/{code}?v=1` share a
+compatibility namespace. URL versions change for incompatible API changes.
 
 Room frames are UTF-8 JSON text messages. The server sends
 `{"r":"hello","v":1,"kind":"memory-card","role":"host"}` to the host.

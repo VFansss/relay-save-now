@@ -2,9 +2,9 @@
 
 ## Status and intent
 
-The standalone relay carries the existing Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the current HTTP API. The game-scoped contract in `docs/openapi-next.yaml` and the policies in `config/relay.json` are drafts. Game cutover, ticket issuance, monitor changes, and Telegram are pending.
+The standalone relay carries the existing Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the current HTTP API, including game-scoped URLs. The ticketed contract in `docs/openapi-next.yaml` and the traffic limits in `config/relay.json` are drafts. The game registry in `config/relay.json` is active. Game cutover, ticket issuance, and Telegram are pending.
 
-Use the shared relay as a standalone service so games can integrate using its URL and published contract. The planned game-scoped API adds a registered game ID. Keep the player-facing Memory Card Sync label and preserve compatible client behavior and existing deployment URLs during migration where feasible. The standalone service exposes Memory Card Sync and its monitor.
+Use the shared relay as a standalone service so games can integrate using its URL, registered game ID, and published contract. Keep the player-facing Memory Card Sync label and preserve compatible client behavior and existing deployment URLs during migration where feasible. The standalone service exposes Memory Card Sync and its monitor.
 
 The public integration surface is the HTTP API and the versioned WebSocket protocol. This repository owns the relay service, its configuration, and its monitor. Game repositories reference the contract and own their Web, Android, and Windows clients, including Memory Card Sync UI and save handling.
 

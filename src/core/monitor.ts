@@ -3,6 +3,7 @@
 
 import type { MonitorSettings } from './config';
 import type { Counts, MonitorEvent, MonitorEventKind, RoomReport } from './events';
+import type { RelayScope } from './protocol';
 
 export interface Sql {
   exec(sql: string, ...params: (string | number | null)[]): Record<string, unknown>[];
@@ -12,11 +13,17 @@ export type Range = 'day' | '7d' | '30d';
 
 export type Totals = Record<string, number>;
 
+export interface RelayUsage extends RelayScope {
+  readonly requests: number;
+  readonly bytes: number;
+}
+
 export interface Summary {
   readonly range: Range;
   readonly from: number;
   readonly to: number;
   readonly totals: Totals;
+  readonly relayUsage: readonly RelayUsage[];
   readonly series: readonly { readonly at: number; readonly totals: Totals }[];
 }
 
@@ -33,6 +40,7 @@ export interface Live {
   readonly requestsToday: number;
   readonly providerLimit: number;
   readonly softLimit: number;
+  readonly relayUsage: readonly RelayUsage[];
 }
 
 const HOUR = 3_600_000;
@@ -71,10 +79,16 @@ export class Monitor {
         'kind TEXT NOT NULL, ' +
         'detail TEXT)',
     );
+    sql.exec(
+      'CREATE TABLE IF NOT EXISTS relay_usage (' +
+        'hour INTEGER NOT NULL, api_version TEXT NOT NULL, game_id TEXT NOT NULL, ' +
+        'requests INTEGER NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (hour, api_version, game_id))',
+    );
   }
 
   ingest(r: RoomReport): void {
     this.add(r.counts, r.at);
+    if (r.counts.bytes) this.addRelayUsage(r.scope, 0, r.counts.bytes, r.at);
     for (const e of r.events) this.record(e);
     if (r.live) {
       this.sql.exec(
@@ -90,6 +104,14 @@ export class Monitor {
     } else {
       this.sql.exec('DELETE FROM live WHERE room = ?', r.room);
     }
+  }
+
+  addRelayUsage(scope: RelayScope, requests: number, bytes: number, at = this.now()): void {
+    this.sql.exec(
+      'INSERT INTO relay_usage (hour, api_version, game_id, requests, bytes) VALUES (?, ?, ?, ?, ?) ' +
+        'ON CONFLICT (hour, api_version, game_id) DO UPDATE SET requests = requests + excluded.requests, bytes = bytes + excluded.bytes',
+      hourOf(at), scope.apiVersion, scope.gameId ?? '', requests, bytes,
+    );
   }
 
   add(counts: Partial<Counts> | Totals, at = this.now()): void {
@@ -159,6 +181,7 @@ export class Monitor {
       requestsToday: this.requestsToday(),
       providerLimit: this.cfg.providerDailyRequests,
       softLimit: this.cfg.dailySoftLimit,
+      relayUsage: this.relayUsage(dayStart(now)),
     };
   }
 
@@ -184,6 +207,7 @@ export class Monitor {
       from,
       to: now,
       totals,
+      relayUsage: this.relayUsage(from),
       series: [...buckets].map(([at, t]) => ({ at, totals: t })),
     };
   }
@@ -201,6 +225,20 @@ export class Monitor {
   prune(): void {
     const cutoff = hourOf(dayStart(this.now()) - (this.cfg.days - 1) * DAY);
     this.sql.exec('DELETE FROM hourly WHERE hour < ?', cutoff);
+    this.sql.exec('DELETE FROM relay_usage WHERE hour < ?', cutoff);
+  }
+
+  private relayUsage(from: number): RelayUsage[] {
+    return this.sql.exec(
+      'SELECT api_version, game_id, SUM(requests) AS requests, SUM(bytes) AS bytes ' +
+        'FROM relay_usage WHERE hour >= ? GROUP BY api_version, game_id ORDER BY api_version, game_id',
+      hourOf(from),
+    ).map(row => ({
+      apiVersion: String(row.api_version) as RelayScope['apiVersion'],
+      gameId: String(row.game_id) || null,
+      requests: Number(row.requests),
+      bytes: Number(row.bytes),
+    }));
   }
 
   private bump(metric: string, value: number, at: number): void {

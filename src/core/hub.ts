@@ -3,7 +3,7 @@
 import type { RoomKind, ServerConfig } from './config';
 import { Gate, type LimitKind } from './limits';
 import type { Monitor } from './monitor';
-import { newRoomCode } from './protocol';
+import { newRoomCode, roomId, type RelayScope } from './protocol';
 import type { RoomReport, RoomState } from './room';
 
 export type RandomBytes = (n: number) => Uint8Array;
@@ -26,7 +26,7 @@ export class Hub {
   createRoom(
     ip: string,
     kind: RoomKind = 'memory-card',
-    opts: { pairCode?: string; taken?: (code: string) => boolean } = {},
+    opts: { pairCode?: string; taken?: (code: string) => boolean; scope?: RelayScope } = {},
   ): RoomState | { refused: LimitKind } {
     const now = this.now();
     const busy = this.monitor.busy();
@@ -42,16 +42,18 @@ export class Hub {
       while (taken(code)) code = newRoomCode(this.random(this.cfg.codeLength));
     }
 
-    const limit = this.gate.room(ip, code, now);
+    const limit = this.gate.room(ip, roomId(code, opts.scope), now);
     if (limit) return this.refuse(limit, now);
 
     return {
       code,
+      scope: opts.scope,
       kind,
       hostKey: hex(this.random(KEY_BYTES)),
       createdAt: now,
       nextLink: 1,
       sessionBytes: 0,
+      reportedBytes: 0,
       joinAttempts: 0,
     };
   }

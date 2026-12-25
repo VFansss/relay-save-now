@@ -3,13 +3,16 @@ info:
   title: relay-save-now
   version: 1.0.0
   description: >-
-    Memory Card Sync relay. Use the /v1 paths for new integrations.
-    The unversioned /health and /rooms paths are compatibility aliases.
+    Memory Card Sync relay. Use /v1/games/{gameId} as the base for new integrations.
+    The unscoped /v1/health and /v1/rooms paths and their unversioned aliases
+    support older integrations without game attribution.
     See docs/websocket-v1.md for frame schemas and connection behavior.
 servers:
   - url: /
 paths:
-  /v1/health:
+  /v1/games/{gameId}/health:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
     get:
       operationId: getHealth
       responses:
@@ -26,7 +29,11 @@ paths:
                   relayVersion: { const: 1 }
         '429':
           $ref: '#/components/responses/RateLimited'
-  /v1/rooms:
+        '404':
+          $ref: '#/components/responses/UnknownGame'
+  /v1/games/{gameId}/rooms:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
     post:
       operationId: createRoom
       description: >-
@@ -65,11 +72,15 @@ paths:
                       role: { const: guest }
         '400':
           description: Invalid JSON or unsupported room request.
+        '404':
+          $ref: '#/components/responses/UnknownGame'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
           description: Relay busy or daily request budget exhausted.
-  /v1/rooms/{code}:
+  /v1/games/{gameId}/rooms/{code}:
+    parameters:
+      - $ref: '#/components/parameters/GameId'
     get:
       operationId: joinRoom
       description: >-
@@ -92,7 +103,7 @@ paths:
         '101':
           description: WebSocket upgrade accepted.
         '404':
-          description: Unrecognized room path or request without an upgrade.
+          description: Unknown or disabled game, unrecognized room path, or request without an upgrade.
   /monitor:
     get:
       operationId: openMonitor
@@ -112,7 +123,11 @@ paths:
       security: [{ MonitorToken: [] }]
       responses:
         '200':
-          description: Current room, link, and request counters.
+          description: Current room, link, and request counters with today's relay usage by API version and game.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorUsageResponse'
         '401':
           $ref: '#/components/responses/MonitorUnauthorized'
         '404':
@@ -130,7 +145,11 @@ paths:
           schema: { type: string, enum: [day, 7d, 30d] }
       responses:
         '200':
-          description: Aggregated counters for the selected range.
+          description: Aggregated counters for the selected range, with relay usage by API version and game.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorUsageResponse'
         '400':
           description: Invalid range.
         '401':
@@ -157,11 +176,48 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 components:
+  schemas:
+    MonitorUsageResponse:
+      type: object
+      required: [relayUsage]
+      properties:
+        relayUsage:
+          type: array
+          items:
+            type: object
+            required: [apiVersion, gameId, requests, bytes]
+            properties:
+              apiVersion:
+                type: string
+                pattern: '^(legacy|v[0-9]+)$'
+                description: API version, or legacy for unversioned compatibility URLs.
+              gameId:
+                type: [string, 'null']
+                description: Registered game from the request route, or null for unscoped traffic.
+              requests:
+                type: integer
+                minimum: 0
+                description: Health, room creation, and WebSocket upgrade requests reaching the relay after the edge limit.
+              bytes:
+                type: integer
+                minimum: 0
+                description: UTF-8 bytes accepted for forwarding, attributed to the API version and game of the room creator.
+  parameters:
+    GameId:
+      name: gameId
+      in: path
+      required: true
+      description: Registered game and room namespace. The ID selects a namespace.
+      schema:
+        type: string
+        pattern: '^[a-z0-9][a-z0-9-]*$'
   securitySchemes:
     MonitorToken:
       type: http
       scheme: bearer
   responses:
+    UnknownGame:
+      description: Unknown or disabled game.
     RateLimited:
       description: Request rate exceeded.
     MonitorUnauthorized:

@@ -3,7 +3,8 @@
 import type { RoomKind } from './config';
 import type { LimitKind } from './limits';
 import type { ApiAnswer } from './monitor-api';
-import { normalizeRoomCode, RELAY_VERSION } from './protocol';
+import relayConfig from '../../config/relay.json';
+import { LEGACY_SCOPE, normalizeRoomCode, RELAY_VERSION, type RelayScope } from './protocol';
 
 export const CORS: Readonly<Record<string, string>> = {
   'Access-Control-Allow-Origin': '*',
@@ -41,13 +42,26 @@ export function roomAnswer(r: RoomCreatedPayload | { refused: LimitKind }): ApiA
   return json(200, body);
 }
 
-export function relayRoute(url: URL): { path: string; version: number } {
-  const prefix = `/v${RELAY_VERSION}`;
+export function relayRoute(url: URL): { path: string; version: number; scope: RelayScope } | null {
+  const apiVersion = 'v1';
+  const prefix = `/${apiVersion}`;
   const versioned = url.pathname.startsWith(`${prefix}/`);
   const queryVersion = url.searchParams.get('v');
+  let path = versioned ? url.pathname.slice(prefix.length) : url.pathname;
+  let scope: RelayScope = versioned ? { apiVersion, gameId: null } : LEGACY_SCOPE;
+  if (versioned && path.startsWith('/games/')) {
+    const scoped = /^\/games\/([a-z0-9][a-z0-9-]*)(\/.*)$/.exec(path);
+    const gameId = scoped?.[1];
+    const gamePath = scoped?.[2];
+    const games: Readonly<Record<string, { enabled: boolean }>> = relayConfig.games;
+    if (!gameId || !gamePath || !Object.hasOwn(games, gameId) || !games[gameId]?.enabled) return null;
+    path = gamePath;
+    scope = { apiVersion, gameId };
+  }
   return {
-    path: versioned ? url.pathname.slice(prefix.length) : url.pathname,
+    path,
     version: versioned && queryVersion === null ? RELAY_VERSION : Number(queryVersion),
+    scope,
   };
 }
 

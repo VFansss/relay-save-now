@@ -138,4 +138,48 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
     host.ws.close();
     guest.ws.close();
   });
+
+  it('attributes game-scoped traffic and isolates paired rooms between games', async () => {
+    const root = '/v1/games/hell2k';
+    const pairId = 'c0dec0dec0dec0dec0dec0dec0dec0de';
+    const create = async (path: string) => {
+      const response = await fetch(`${BASE}${path}/rooms`, { method: 'POST', body: JSON.stringify({ pairId }) });
+      expect(response.status).toBe(200);
+      return await response.json() as { code: string; role: string; hostKey?: string };
+    };
+    expect((await fetch(`${BASE}/health`)).status).toBe(200);
+    expect((await fetch(`${BASE}/v1/games/unregistered/health`)).status).toBe(404);
+    const created = await create(root);
+    expect(created.role).toBe('host');
+    expect(await create('/v1/games/bdu2k5')).toMatchObject({ role: 'host', code: created.code });
+    expect(await create(root)).toMatchObject({ role: 'guest', code: created.code });
+
+    const host = await openWs(`${WS_BASE}${root}/rooms/${created.code}?key=${created.hostKey}`);
+    const guest = await openWs(`${WS_BASE}${root}/rooms/${created.code}`);
+    try {
+      expect(await host.next()).toMatchObject({ r: 'hello', role: 'host' });
+      expect(await guest.next()).toMatchObject({ r: 'hello', role: 'guest' });
+      expect(await host.next()).toMatchObject({ r: 'join', link: 'g1' });
+      const payload = { summary: '測定' };
+      host.ws.send(JSON.stringify({ r: 'm', link: 'g1', m: payload }));
+      const forwarded = await guest.next();
+      expect(forwarded).toEqual({ r: 'm', m: payload });
+      const bytes = Buffer.byteLength(JSON.stringify(forwarded));
+      host.ws.close();
+
+      const auth = { headers: { Authorization: `Bearer ${TOKEN}` } };
+      await expect.poll(async () => {
+        const response = await fetch(`${BASE}/monitor/api/summary?range=7d`, auth);
+        const summary = await response.json() as { relayUsage: unknown[] };
+        return summary.relayUsage;
+      }).toEqual(expect.arrayContaining([
+        { apiVersion: 'v1', gameId: 'hell2k', requests: 4, bytes },
+        { apiVersion: 'v1', gameId: 'bdu2k5', requests: 1, bytes: 0 },
+        expect.objectContaining({ apiVersion: 'legacy', gameId: null }),
+      ]));
+    } finally {
+      host.ws.close();
+      guest.ws.close();
+    }
+  });
 });

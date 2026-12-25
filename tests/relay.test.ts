@@ -11,7 +11,7 @@ import {
   parseHostFrame,
   RELAY_VERSION,
 } from '../src/core/protocol';
-import { Room, type RoomReport, type RoomState, type Socket } from '../src/core/room';
+import { Room, type ConnInfo, type RoomPort, type RoomReport, type RoomState, type Socket } from '../src/core/room';
 
 const rawCfg = JSON.parse(readFileSync(resolve(import.meta.dir, '../config/legacy.json'), 'utf8')) as RawServerConfig;
 const baseCfg = mapServerConfig(rawCfg);
@@ -68,6 +68,34 @@ describe('protocol and room code validation', () => {
 });
 
 describe('Room state machine security limits', () => {
+  test('reports unflushed UTF-8 bytes once after restoring a room', () => {
+    const now = 1_000_000;
+    const scope = { apiVersion: 'v1', gameId: 'hell2k' } as const;
+    let state: RoomState = { ...makeRoomState('memory-card', now), scope, reportedBytes: 0 };
+    const reports: RoomReport[] = [];
+    const connections = new Map<Socket, ConnInfo>();
+    const port: RoomPort = {
+      now: () => now,
+      report: report => reports.push(report),
+      save: saved => { state = saved; },
+      tag: (socket, info) => { connections.set(socket, info); },
+      ended: () => {},
+    };
+    const room = Room.open(state, baseCfg, port);
+    const host = new FakeSocket();
+    const guest = new FakeSocket();
+    room.connect(host, state.hostKey, RELAY_VERSION);
+    room.connect(guest, null, RELAY_VERSION);
+    room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: '測定' }));
+
+    const restored = new Room(state, baseCfg, port, [...connections]);
+    expect(restored.pending).toBe(true);
+    restored.flush();
+    expect(reports.at(-1)).toMatchObject({ scope, counts: { bytes: Buffer.byteLength(JSON.stringify(guest.sent.at(-1))) } });
+    restored.flush();
+    expect(reports.at(-1)?.counts.bytes).toBe(0);
+  });
+
   test('memory-card enforces 1 guest max and rejects public lobby listings', () => {
     let now = 1_000_000;
     const reports: RoomReport[] = [];
@@ -273,12 +301,15 @@ describe('Bun server end-to-end', () => {
       // 5. Monitor dashboard & APIs
       expect((await fetch(`${srv.url}/monitor/api/live`)).status).toBe(401);
       const auth = { Authorization: 'Bearer test-token-123' };
+      await fetch(`${srv.url}/v1/games/bdu2k5/health`);
       const live = (await (await fetch(`${srv.url}/monitor/api/live`, { headers: auth })).json()) as {
         memoryCardRooms: number;
         requestsToday: number;
+        relayUsage: { apiVersion: string; gameId: string | null; requests: number; bytes: number }[];
       };
       expect(live.memoryCardRooms).toBeGreaterThanOrEqual(1);
       expect(live.requestsToday).toBeGreaterThan(0);
+      expect(live.relayUsage).toContainEqual({ apiVersion: 'v1', gameId: 'bdu2k5', requests: 1, bytes: 0 });
 
       host.ws.close();
       guest.ws.close();

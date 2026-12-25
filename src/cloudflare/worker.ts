@@ -8,7 +8,7 @@ import { Hub } from '../core/hub';
 import type { LimitKind } from '../core/limits';
 import { Monitor } from '../core/monitor';
 import { monitorGate, monitorRequest, type ApiAnswer } from '../core/monitor-api';
-import { parseCreateRoomBody, type CloseReason } from '../core/protocol';
+import { parseCreateRoomBody, roomId, type CloseReason, type RelayScope } from '../core/protocol';
 import { Room, type ConnInfo, type RoomReport, type RoomState, type Socket } from '../core/room';
 
 const cfg = mapServerConfig(raw as RawServerConfig);
@@ -49,7 +49,7 @@ async function parseOptionalJson(req: Request): Promise<{ ok: true; value: unkno
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
     const relay = relayRoute(url);
     const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
@@ -63,17 +63,22 @@ export default {
         : respond({ status: 429, type: 'application/json', body: '{"refused":"rate"}' });
     }
 
-    if (request.method === 'GET' && relay.path === '/health') return respond(HEALTH);
-
     if (url.pathname === '/monitor' || url.pathname.startsWith('/monitor/')) {
       const door = monitorGate(url.pathname, request.headers.get('Authorization'), env.MONITOR_TOKEN);
       if (door) return respond(door);
       return env.HUB.get(env.HUB.idFromName(HUB_NAME)).fetch(request);
     }
 
+    if (!relay) return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
     const hub = env.HUB.get(env.HUB.idFromName(HUB_NAME));
 
+    if (request.method === 'GET' && relay.path === '/health') {
+      ctx.waitUntil(hub.observe(relay.scope));
+      return respond(HEALTH);
+    }
+
     if (request.method === 'POST' && relay.path === '/rooms') {
+      ctx.waitUntil(hub.observe(relay.scope));
       const parsed = await parseOptionalJson(request);
       if (!parsed.ok) return respond({ status: 400, type: 'application/json', body: '{"error":"bad_json"}' });
       const body = parseCreateRoomBody(parsed.value);
@@ -81,32 +86,35 @@ export default {
 
       // Symmetric rendezvous for already-paired Memory Card devices.
       if (body.pairCode) {
-        const r = await hub.createRoom(ip, 'memory-card', body.pairCode);
+        const r = await hub.createRoom(ip, 'memory-card', relay.scope, body.pairCode);
         if ('refused' in r) return respond(roomAnswer(r));
-        const ok = await env.ROOMS.get(env.ROOMS.idFromName(r.code)).init(r);
+        const id = roomId(r.code, relay.scope);
+        const ok = await env.ROOMS.get(env.ROOMS.idFromName(id)).init(r);
         if (ok) {
           return respond(roomAnswer({ code: r.code, kind: r.kind, role: 'host', hostKey: r.hostKey }));
         }
         // Peer already opened this paired room -> release creator slot and join as guest.
-        await hub.cancelRoom(r.code);
+        await hub.cancelRoom(id);
         return respond(roomAnswer({ code: r.code, kind: 'memory-card', role: 'guest' }));
       }
 
       for (let attempt = 0; attempt < 2; attempt++) {
-        const r = await hub.createRoom(ip, body.kind);
+        const r = await hub.createRoom(ip, body.kind, relay.scope);
         if ('refused' in r) return respond(roomAnswer(r));
-        if (await env.ROOMS.get(env.ROOMS.idFromName(r.code)).init(r)) {
+        const id = roomId(r.code, relay.scope);
+        if (await env.ROOMS.get(env.ROOMS.idFromName(id)).init(r)) {
           return respond(roomAnswer({ code: r.code, kind: r.kind, role: 'host', hostKey: r.hostKey }));
         }
-        await hub.cancelRoom(r.code);
+        await hub.cancelRoom(id);
       }
       return respond({ status: 503, type: 'application/json', body: '{"refused":"busy"}' });
     }
 
     const code = roomPath(relay.path);
     if (code && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      ctx.waitUntil(hub.observe(relay.scope));
       if (await hub.admit(ip)) return refusal('limit');
-      return env.ROOMS.get(env.ROOMS.idFromName(code)).fetch(request);
+      return env.ROOMS.get(env.ROOMS.idFromName(roomId(code, relay.scope))).fetch(request);
     }
 
     return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
@@ -132,12 +140,16 @@ export class HubObject extends DurableObject<Env> {
     );
   }
 
-  createRoom(ip: string, kind: RoomKind, pairCode?: string): RoomState | { refused: LimitKind } {
+  createRoom(ip: string, kind: RoomKind, scope: RelayScope, pairCode?: string): RoomState | { refused: LimitKind } {
     if (Date.now() - this.lastSweep >= SWEEP_MS) {
       this.hub.sweep();
       this.lastSweep = Date.now();
     }
-    return this.hub.createRoom(ip, kind, { pairCode });
+    return this.hub.createRoom(ip, kind, { pairCode, scope });
+  }
+
+  observe(scope: RelayScope): void {
+    this.hub.monitor.addRelayUsage(scope, 1, 0);
   }
 
   cancelRoom(code: string): void {
@@ -200,7 +212,7 @@ export class RoomObject extends DurableObject<Env> {
       server.send(JSON.stringify({ r: 'closed', reason: 'not_found' }));
       server.close(1008, 'not_found');
     } else {
-      room.connect(this.socket(server), url.searchParams.get('key'), relayRoute(url).version);
+      room.connect(this.socket(server), url.searchParams.get('key'), relayRoute(url)?.version ?? 0);
       await this.settle();
     }
     return new Response(null, { status: 101, webSocket: client });

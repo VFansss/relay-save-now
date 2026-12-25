@@ -7,7 +7,7 @@ import { CORS, HEALTH, relayRoute, roomAnswer, roomPath } from '../core/http';
 import { Hub } from '../core/hub';
 import { Monitor, type Sql } from '../core/monitor';
 import { monitorRequest, type ApiAnswer } from '../core/monitor-api';
-import { parseCreateRoomBody, type CloseReason } from '../core/protocol';
+import { parseCreateRoomBody, roomId, type CloseReason } from '../core/protocol';
 import { Room, type RoomPort, type Socket } from '../core/room';
 
 export interface BunServerOptions {
@@ -103,8 +103,10 @@ export function startServer(o: BunServerOptions): RunningServer {
       const url = new URL(req.url);
       const relay = relayRoute(url);
       if (req.method === 'OPTIONS') return respond({ status: 204, type: 'text/plain', body: '' });
+      if (!relay) return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
 
       if (req.method === 'POST' && relay.path === '/rooms') {
+        monitor.addRelayUsage(relay.scope, 1, 0);
         const parsed = await parseOptionalJson(req);
         if (!parsed.ok) return respond({ status: 400, type: 'application/json', body: '{"error":"bad_json"}' });
         const body = parseCreateRoomBody(parsed.value);
@@ -112,27 +114,33 @@ export function startServer(o: BunServerOptions): RunningServer {
 
         // Atomic symmetric rendezvous for already-paired Memory Card devices:
         // if the peer's room is already open, join as guest instead of failing.
-        if (body.pairCode && rooms.has(body.pairCode)) {
+        if (body.pairCode && rooms.has(roomId(body.pairCode, relay.scope))) {
           monitor.add({ requests: 1 }, now());
           return respond(roomAnswer({ code: body.pairCode, kind: 'memory-card', role: 'guest' }));
         }
 
         const r = hub.createRoom(ipOf(req, srv), body.kind, {
           pairCode: body.pairCode,
-          taken: code => rooms.has(code),
+          scope: relay.scope,
+          taken: code => rooms.has(roomId(code, relay.scope)),
         });
         if ('refused' in r) return respond(roomAnswer(r));
-        rooms.set(r.code, Room.open(r, cfg, port(r.code)));
+        const id = roomId(r.code, relay.scope);
+        rooms.set(id, Room.open(r, cfg, port(id)));
         return respond(roomAnswer({ code: r.code, kind: r.kind, role: 'host', hostKey: r.hostKey }));
       }
 
-      if (req.method === 'GET' && relay.path === '/health') return respond(HEALTH);
+      if (req.method === 'GET' && relay.path === '/health') {
+        monitor.addRelayUsage(relay.scope, 1, 0);
+        return respond(HEALTH);
+      }
 
       const code = roomPath(relay.path);
       if (code && req.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+        monitor.addRelayUsage(relay.scope, 1, 0);
         const limited = hub.connect(ipOf(req, srv));
         const data: Conn = {
-          code,
+          code: roomId(code, relay.scope),
           key: url.searchParams.get('key'),
           version: relay.version,
           ...(limited ? { refused: 'limit' as const } : {}),

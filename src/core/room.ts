@@ -3,7 +3,7 @@
 import type { KindLimits, RoomKind, ServerConfig } from './config';
 import { noCounts, type Counts, type MonitorEvent, type MonitorEventKind, type RoomLive, type RoomReport } from './events';
 import { Bucket, type LimitKind } from './limits';
-import { parseGuestFrame, parseHostFrame, type CloseReason, type LinkPath, type ServerFrame } from './protocol';
+import { LEGACY_SCOPE, parseGuestFrame, parseHostFrame, roomId, type CloseReason, type LinkPath, type RelayScope, type ServerFrame } from './protocol';
 
 export type { RoomReport } from './events';
 
@@ -14,11 +14,13 @@ export interface Socket {
 
 export interface RoomState {
   readonly code: string;
+  readonly scope?: RelayScope;
   readonly kind: RoomKind;
   readonly hostKey: string;
   readonly createdAt: number;
   readonly nextLink: number;
   readonly sessionBytes: number;
+  readonly reportedBytes?: number;
   readonly joinAttempts: number;
 }
 
@@ -39,6 +41,7 @@ export interface RoomPort {
 const NORMAL = 1000;
 const POLICY = 1008;
 const STRIKES = 20;
+const encoder = new TextEncoder();
 
 interface Conn extends ConnInfo {
   bucket: Bucket;
@@ -148,7 +151,7 @@ export class Room {
     if (!c || this.over) return;
     this.lastActivity = now;
 
-    if (text.length > this.kindLimits.messageMaxBytes) {
+    if (encoder.encode(text).byteLength > this.kindLimits.messageMaxBytes) {
       this.limit('size');
       return this.drop(socket, 'limit');
     }
@@ -189,18 +192,27 @@ export class Room {
   }
 
   get pending(): boolean {
-    return this.events.length > 0 || this.counts.requests > 0;
+    return this.events.length > 0 || this.counts.requests > 0 || this.unreportedBytes > 0;
+  }
+
+  private get unreportedBytes(): number {
+    return this.state.sessionBytes - (this.state.reportedBytes ?? this.state.sessionBytes);
   }
 
   flush(): void {
     const now = this.port.now();
     this.port.report({
-      room: this.state.code,
+      room: roomId(this.state.code, this.state.scope),
+      scope: this.state.scope ?? LEGACY_SCOPE,
       at: now,
-      counts: this.counts,
+      counts: { ...this.counts, bytes: this.unreportedBytes },
       events: this.events,
       live: this.over ? null : this.live(),
     });
+    if (!this.over && this.unreportedBytes) {
+      this.state = { ...this.state, reportedBytes: this.state.sessionBytes };
+      this.port.save(this.state);
+    }
     this.counts = noCounts();
     this.events = [];
     this.lastReport = now;
@@ -274,16 +286,15 @@ export class Room {
 
   private relay(to: Socket, frame: ServerFrame): void {
     const text = JSON.stringify(frame);
-    const nextBytes = this.state.sessionBytes + text.length;
+    const nextBytes = this.state.sessionBytes + encoder.encode(text).byteLength;
     if (nextBytes > this.kindLimits.sessionMaxBytes) {
       this.limit('session_bytes');
       this.end('limit');
       return;
     }
-    this.state = { ...this.state, sessionBytes: nextBytes };
+    this.state = { ...this.state, reportedBytes: this.state.reportedBytes ?? this.state.sessionBytes, sessionBytes: nextBytes };
     this.port.save(this.state);
     this.counts.relayed++;
-    this.counts.bytes += text.length;
     to.send(text);
   }
 

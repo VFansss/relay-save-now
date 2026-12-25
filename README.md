@@ -17,7 +17,7 @@ the API contract as a reference.
 With Node.js 24, run `npm ci` and `npm run dev:cloudflare`. Alternatively,
 run `bun src/bun/main.ts` with Bun 1.4.5 or later. Both listen on port 8787 by
 default. Existing clients can use `http://127.0.0.1:8787`. New integrations
-can use `http://127.0.0.1:8787/v1` as the API base URL.
+use `http://127.0.0.1:8787/v1/games/{gameId}` as the API base URL.
 
 Use `npm run test:cloudflare` for the Worker integration test and `bun test`
 for the Bun relay tests. Keep HTTP changes in `openapi.yaml` and WebSocket
@@ -37,6 +37,11 @@ Access with operator accounts and MFA for `/monitor` and its API routes. The
 Worker would validate the Access token on every monitor request.
 See [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/)
 and [Access token validation](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/).
+
+The monitor groups relay requests and forwarded UTF-8 WebSocket bytes by API
+version and game. Unscoped requests are unattributed, with a separate row for
+legacy URLs. The game ID identifies the selected namespace. Forwarded bytes
+are attributed to the room and aggregated without recording the payload.
 
 ## Environment variables
 
