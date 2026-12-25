@@ -10,9 +10,9 @@ The public integration surface is the HTTP API and the versioned WebSocket proto
 
 ## Contract and configuration
 
-- Use `/v1/games/{gameId}` for the HTTP and WebSocket API. Require the registered game in each relay route. Change the URL version for incompatible changes. Maintain OpenAPI for HTTP and document the WebSocket handshake, messages, and errors separately.
+- Use `/v1/games/{gameId}` for the HTTP and WebSocket API. Require the registered game in each relay route. Change the URL version for incompatible changes. Maintain OpenAPI for HTTP and document the WebSocket handshake, relay frames, envelope validation, and errors separately. Game clients own the contents of encrypted messages and the save format.
 - Keep registered game IDs, enabled flags, and limits in config/relay.json. Onboarding a game should normally require a config entry and client URL and ID. Show the effective revision and policy in the monitor.
-- Prefer validated, atomic config updates with rollback and independent publication from Worker code. The static file exists. The publication mechanism is pending.
+- Keep configuration in version-controlled files bundled with the Worker. Changes to game metadata and service policy ship with the Worker deployment. Revert the relevant file changes and redeploy to roll them back.
 
 | Game | File bytes | Estimated relay bytes without gzip | Message cap | Session cap |
 | --- | ---: | ---: | ---: | ---: |

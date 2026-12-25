@@ -4,12 +4,15 @@ Use the [HTTP contract](../openapi.yaml) to create a room. Both devices connect
 to `/v1/games/{gameId}/rooms/{code}` with a WebSocket upgrade. The host adds
 `?key=<hostKey>`. Both peers use the same game and API version as the room
 creator. Accounts are unnecessary. URL versions change for incompatible API changes.
+The host must connect before the guest. The guest omits `key` entirely.
 
 Room frames are UTF-8 JSON text messages. The server sends
 `{"r":"hello","v":1,"kind":"memory-card","role":"host"}` to the host.
 It sends `hello` with `role: "guest"` and a `link` to the guest, and
 `{"r":"join","link":"g1"}` to the host. A room admits one guest at a time.
-Wait for an admission frame before exchanging peer messages.
+Use the link issued by the relay. The examples below use `g1`, the first link
+in a room. The host waits for `join` before sending to the guest. The guest
+waits for `hello`.
 
 | Sender → recipient | Frame |
 | --- | --- |
@@ -23,9 +26,9 @@ Wait for an admission frame before exchanging peer messages.
 
 Possible closure reasons are `host_left`, `expired`, `idle`, `full`, `not_found`,
 `limit`, `busy`, `version`, and `bad_frame`. A room refusal may arrive after
-HTTP `101` and is followed by a WebSocket close. The relay can refuse missing
-rooms and rate-limited requests before upgrading. The wire behavior is
-defined in [protocol.ts](../src/core/protocol.ts) and [room.ts](../src/core/room.ts).
+HTTP `101` and is followed by a WebSocket close with code `1008`. The relay
+can refuse missing rooms and rate-limited requests before upgrading. See
+[protocol.ts](../src/core/protocol.ts) and [room.ts](../src/core/room.ts) for the wire behavior.
 
 | Peer envelope in `m` | Fields |
 | --- | --- |

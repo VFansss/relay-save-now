@@ -31,6 +31,10 @@ they change only Markdown files. Manual runs under **Actions → Deploy
 Cloudflare Worker** also offer a credential check.
 See the [deployment workflow](.github/workflows/deploy-worker.yml).
 
+Game metadata and daily byte quotas are read from `config/relay.json`. The
+Worker bundles the configuration files at deploy time. Commit configuration
+changes to `main` to publish them through the same workflow.
+
 ## Monitor and notifications
 
 The monitor uses a bearer token. A proposed follow-up uses Cloudflare
