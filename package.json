@@ -1,0 +1,27 @@
+{
+  "name": "relay-save-now",
+  "private": true,
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Memory Card Sync relay and monitor for Cloudflare Workers and Bun.",
+  "engines": {
+    "node": "^22.13 || ^24 || >=26",
+    "bun": ">=1.4.5"
+  },
+  "scripts": {
+    "typecheck": "wrangler types src/cloudflare/worker-configuration.d.ts && tsc --noEmit && tsc -p tsconfig.bun.json --noEmit && tsc -p tsconfig.cloudflare.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
+    "test": "bun test",
+    "test:cloudflare": "vitest run --config vitest.cloudflare.config.ts",
+    "start": "bun src/bun/main.ts",
+    "dev:bun": "bun --watch src/bun/main.ts",
+    "dev:cloudflare": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.5",
+    "@types/node": "22.20.8",
+    "typescript": "5.9.3",
+    "vitest": "4.0.18",
+    "wrangler": "4.169.0"
+  }
+}

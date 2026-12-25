@@ -2,15 +2,15 @@
 
 ## Status and intent
 
-The owner chose relay-save-now as the name for this small, public AGPL-3.0-only project. The initial main branch contains a draft OpenAPI file and static game configuration. Worker implementation, monitor changes, Telegram, and migration are pending.
+The standalone relay carries the existing Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the current HTTP API. The game-scoped contract in `docs/openapi-next.yaml` and the policies in `config/relay.json` are drafts. Game cutover, ticket issuance, monitor changes, and Telegram are pending.
 
-Extract the shared save relay from hell2k so the third game can integrate via a relay URL, a game ID, and a documented contract. Today hell2k owns the server and bdu2k5 hosts its own Wrangler configuration pointing into the hell2k submodule. Keep the player-facing Memory Card Sync label. Keep a versioned reference for local relay development where needed. Preserve compatible client behavior and existing deployment URLs during migration where feasible. Whether hell2k's Ad-Hoc, lobby, and mock APIs move too is open. The proposed first move is save relay and its monitor.
+Use the shared relay as a standalone service so games can integrate using its URL and published contract. The planned game-scoped API adds a registered game ID. Keep the player-facing Memory Card Sync label and preserve compatible client behavior and existing deployment URLs during migration where feasible. The standalone service exposes Memory Card Sync and its monitor.
 
-The public integration surface is the HTTP API and the versioned WebSocket protocol. This repository owns the relay service, its configuration, and its monitor. Game repositories own their Web, Android, and Windows clients, including Memory Card Sync UI and save handling.
+The public integration surface is the HTTP API and the versioned WebSocket protocol. This repository owns the relay service, its configuration, and its monitor. Game repositories reference the contract and own their Web, Android, and Windows clients, including Memory Card Sync UI and save handling.
 
 ## Contract and configuration
 
-- Maintain OpenAPI for HTTP and document versioned WebSocket handshake, messages, and errors separately. Distinguish the existing protocol from the draft API.
+- Use `/v1` for the current HTTP and WebSocket API. Keep `/health` and `/rooms` as compatibility aliases. Change the URL version for incompatible changes. Maintain OpenAPI for HTTP and document the WebSocket handshake, messages, and errors separately.
 - Keep registered game IDs, enabled flags, and limits in config/relay.json. Onboarding a game should normally require a config entry and client URL and ID. Show the effective revision and policy in the monitor.
 - Prefer validated, atomic config updates with rollback and independent publication from Worker code. The static file exists. The publication mechanism is pending.
 

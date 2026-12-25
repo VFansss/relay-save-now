@@ -1,0 +1,26 @@
+{
+  "relay_version": 1,
+  "code_length": 6,
+  "limits": {
+    "rooms_per_ip_per_hour": 30,
+    "open_rooms_per_ip": 4,
+    "connections_per_ip_per_minute": 60,
+    "memory_card": {
+      "guests_per_room": 1,
+      "messages_per_second": 12,
+      "burst": 24,
+      "message_max_kb": 160,
+      "session_max_kb": 2048,
+      "room_idle_minutes": 2,
+      "room_max_minutes": 5,
+      "max_join_attempts": 4
+    }
+  },
+  "monitor": {
+    "days": 30,
+    "recent_events": 200,
+    "report_seconds": 30,
+    "provider_daily_requests": 100000,
+    "daily_soft_limit": 80000
+  }
+}
