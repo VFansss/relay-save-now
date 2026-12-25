@@ -14,14 +14,14 @@ The public integration surface is the HTTP API and the versioned WebSocket proto
 - Keep registered game IDs, enabled flags, and limits in config/relay.json. Onboarding a game should normally require a config entry and client URL and ID. Show the effective revision and policy in the monitor.
 - Prefer validated, atomic config updates with rollback and independent publication from Worker code. The static file exists. The publication mechanism is pending.
 
-| Game | File bytes | Estimated relay bytes without gzip | Message cap | Session cap |
-| --- | ---: | ---: | ---: | ---: |
-| Smart Bomb (bdu2k5) | 6,932 | 12.3 KiB | 16 KiB | 64 KiB |
-| Work Time Fun (hell2k) | 256,336 | 447 KiB | 64 KiB | 1 MiB |
+| Game | File bytes | Estimated relay bytes without gzip | Message cap | Session cap | Daily sender IP cap |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Smart Bomb (bdu2k5) | 6,932 | 12.3 KiB | 16 KiB | 64 KiB | 128 KiB |
+| Work Time Fun (hell2k) | 256,336 | 447 KiB | 64 KiB | 1 MiB | 3 MiB |
 
 Smart Bomb's 166 local copies were all the same size, with gzip output between 322 and 400 bytes. Sync sends BOMBSAVE.BIN alone. Work Time Fun syncs BH2000.BIN, whose size comes from hell2k/SAVEDATA.md. No local copy was available. Relay estimates include nested Base64. Session caps allow one uncompressed transfer in each direction.
 
-Enforce 32 MiB per sender IP and 512 MiB across the service per UTC day. Reserve UTF-8 WebSocket bytes before forwarding in either direction and record forwarded bytes separately in the monitor. Store daily IP counters under keyed pseudonyms and prune expired counters after the UTC day ends. Keep recipient confirmations separate from measured bytes. Threshold alerts at 70% are pending.
+Enforce the per-game caps above, 3 MiB total per sender IP, and 512 MiB across the service per UTC day. Reserve UTF-8 WebSocket bytes before forwarding in either direction and record forwarded bytes separately in the monitor. Store daily IP counters under keyed pseudonyms and prune expired counters after the UTC day ends. Keep recipient confirmations separate from measured bytes. Threshold alerts at 70% are pending.
 
 ## Access and abuse controls
 
