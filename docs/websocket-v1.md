@@ -3,8 +3,7 @@
 Use the [HTTP contract](../openapi.yaml) to create a room. Both devices connect
 to `/v1/games/{gameId}/rooms/{code}` with a WebSocket upgrade. The host adds
 `?key=<hostKey>`. Both peers use the same game and API version as the room
-creator. Each upgrade requires a [join ticket](relay-tickets.md). URL versions
-change for incompatible API changes.
+creator. Accounts are unnecessary. URL versions change for incompatible API changes.
 
 Room frames are UTF-8 JSON text messages. The server sends
 `{"r":"hello","v":1,"kind":"memory-card","role":"host"}` to the host.
@@ -24,13 +23,17 @@ Wait for an admission frame before exchanging peer messages.
 
 Possible closure reasons are `host_left`, `expired`, `idle`, `full`, `not_found`,
 `limit`, `busy`, `version`, and `bad_frame`. A room refusal may arrive after
-HTTP `101` and is followed by a WebSocket close. Ticket and rate failures
-can be rejected before upgrading. The wire behavior is
+HTTP `101` and is followed by a WebSocket close. The relay can refuse missing
+rooms and rate-limited requests before upgrading. The wire behavior is
 defined in [protocol.ts](../src/core/protocol.ts) and [room.ts](../src/core/room.ts).
 
-Initial pairing exchanges `pair_hello` messages and asks both users to confirm
-the displayed verification code. Reconnection uses `pair_resume` and the
-devices' locally stored pairing material. Clients exchange save metadata and
-transfers in `enc` envelopes and verify and acknowledge saves locally. The
-relay forwards `m` as an opaque payload. [Per-game and aggregate limits](../config/relay.json)
-apply along with the [room lifecycle settings](../config/legacy.json).
+| Peer envelope in `m` | Fields |
+| --- | --- |
+| `pair_hello` | `t`, `device` (up to 128 characters), `nonce` (16 bytes), `pub` (65 bytes) |
+| `pair_resume` | `t`, `device` (up to 128 characters), `nonce` (16 bytes) |
+| `enc` | `t`, `iv` (12 bytes), `ct` (at least 16 bytes, including the authentication tag) |
+
+Binary envelope fields use padded standard Base64. On first pairing, users
+confirm the displayed verification code. Both devices verify encrypted messages
+and saves locally. The relay only validates the envelope, enforces
+[game and service limits](../config/relay.json), and forwards the bytes.

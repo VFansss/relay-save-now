@@ -3,9 +3,8 @@ info:
   title: relay-save-now
   version: 1.0.0
   description: >-
-    Memory Card Sync relay. Every relay route requires a registered game ID in
-    /v1/games/{gameId}. Room creation and WebSocket admission require separate
-    single-use relay tickets. See docs/relay-tickets.md for issuance and claims.
+    Account-free Memory Card Sync relay. Every relay route requires a registered
+    game ID in /v1/games/{gameId}. Room creation and WebSocket admission are rate-limited.
     See docs/websocket-v1.md for frame schemas and connection behavior.
 servers:
   - url: /
@@ -36,7 +35,6 @@ paths:
       - $ref: '#/components/parameters/GameId'
     post:
       operationId: createRoom
-      security: [{ RelayTicket: [] }]
       description: >-
         Create a short-code room, or rendezvous with an already paired device.
         With a pairId the first caller receives the host role and the next caller
@@ -74,8 +72,6 @@ paths:
                       role: { const: guest }
         '400':
           description: Invalid JSON or unsupported room request.
-        '401':
-          $ref: '#/components/responses/InvalidTicket'
         '413':
           description: The request body exceeds 1024 bytes.
         '404':
@@ -90,9 +86,8 @@ paths:
     get:
       operationId: joinRoom
       description: >-
-        Send subprotocols relay-v1 and ticket.<JWT> with the WebSocket upgrade.
-        The server selects relay-v1. After authentication, a successful upgrade
-        may still be followed by a closed frame if room admission is refused.
+        Upgrade to WebSocket. The host supplies its room key. A successful
+        upgrade may still be followed by a closed frame if room admission is refused.
       parameters:
         - name: code
           in: path
@@ -109,10 +104,8 @@ paths:
       responses:
         '101':
           description: WebSocket upgrade accepted.
-        '401':
-          $ref: '#/components/responses/InvalidTicket'
         '404':
-          description: Unknown or disabled game, unrecognized room path, or request without an upgrade.
+          description: Unknown, disabled or expired room or game, invalid room path, or request without an upgrade.
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -210,7 +203,7 @@ components:
               requests:
                 type: integer
                 minimum: 0
-                description: Room creation and WebSocket upgrade requests with an accepted ticket.
+                description: Room creation and WebSocket upgrade requests admitted by the API rate limit.
               bytes:
                 type: integer
                 minimum: 0
@@ -225,16 +218,10 @@ components:
         type: string
         pattern: '^[a-z0-9][a-z0-9-]*$'
   securitySchemes:
-    RelayTicket:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
     MonitorToken:
       type: http
       scheme: bearer
   responses:
-    InvalidTicket:
-      description: Missing, expired, used, or incorrectly scoped relay ticket.
     UnknownGame:
       description: Unknown or disabled game.
     RateLimited:

@@ -1,7 +1,7 @@
 // Unified relay protocol v1 for hell2k:
 //   - kind = 'memory-card': ephemeral 2-peer E2EE savegame sync (short code or paired rendezvous)
 //   - kind = 'adhoc':       2..4-peer PSP Ad-Hoc multiplayer (trinket trading, GameMode, Job Share)
-// Payloads inside `m` are opaque to the relay; the server never inspects or persists them.
+// The relay validates the peer envelope. Encrypted contents remain opaque and ephemeral.
 
 import type { RoomKind } from './config';
 
@@ -79,6 +79,23 @@ const isObject = (v: unknown): v is Record<string, unknown> =>
 const LINK = /^g[1-9][0-9]{0,5}$/;
 const isLink = (v: unknown): v is string => typeof v === 'string' && LINK.test(v);
 const NOTES: readonly NoteKind[] = ['mc_transfer', 'match_start', 'match_end', 'late_join'];
+
+function base64ByteLength(value: unknown): number {
+  if (typeof value !== 'string' || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return -1;
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  return value.length / 4 * 3 - padding;
+}
+
+export function validPeerEnvelope(value: unknown): boolean {
+  if (!isObject(value)) return false;
+  const keys = Object.keys(value).length;
+  if (value.t === 'enc') {
+    return keys === 3 && base64ByteLength(value.iv) === 12 && base64ByteLength(value.ct) >= 16;
+  }
+  if (base64ByteLength(value.nonce) !== 16 || typeof value.device !== 'string' || value.device.length > 128) return false;
+  if (value.t === 'pair_resume') return keys === 3;
+  return value.t === 'pair_hello' && keys === 4 && base64ByteLength(value.pub) === 65;
+}
 
 export function parseHostFrame(text: string): HostFrame | null {
   const f = parseJson(text);

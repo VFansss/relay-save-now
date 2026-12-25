@@ -15,7 +15,6 @@ const running = startServer({
   port: Number(process.env.PORT ?? 8787),
   dbPath: process.env.RELAY_DB ?? process.env.HELL2K_DB ?? resolve(import.meta.dir, '../../monitor.sqlite'),
   monitorToken: process.env.MONITOR_TOKEN || undefined,
-  relayTicketSecret: process.env.RELAY_TICKET_SECRET,
   trustProxy: process.env.TRUST_PROXY === '1',
   tickMs: process.env.TICK_MS ? Number(process.env.TICK_MS) : undefined,
 });

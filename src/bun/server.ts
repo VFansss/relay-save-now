@@ -2,7 +2,6 @@
 
 import { Database } from 'bun:sqlite';
 import type { Server, ServerWebSocket } from 'bun';
-import { relayReady, RELAY_SUBPROTOCOL, verifyRelayTicket } from '../core/access';
 import type { ServerConfig } from '../core/config';
 import { CORS, HEALTH, readRoomRequest, relayRoute, roomAnswer, roomPath } from '../core/http';
 import { Hub } from '../core/hub';
@@ -17,7 +16,6 @@ export interface BunServerOptions {
   readonly host?: string;
   readonly dbPath?: string;
   readonly monitorToken?: string;
-  readonly relayTicketSecret?: string;
   readonly trustProxy?: boolean;
   readonly tickMs?: number;
   readonly now?: () => number;
@@ -106,15 +104,8 @@ export function startServer(o: BunServerOptions): RunningServer {
       const code = req.method === 'GET' && req.headers.get('upgrade')?.toLowerCase() === 'websocket'
         ? roomPath(relay.path) : null;
       if (create || code) {
-        if (!relayReady(o.relayTicketSecret)) {
-          return respond({ status: 503, type: 'application/json', body: '{"error":"relay_unavailable"}' });
-        }
-        const ticket = await verifyRelayTicket(req, o.relayTicketSecret, relay.scope,
-          code ? { op: 'join', room: code, role: url.searchParams.has('key') ? 'host' : 'guest' } : { op: 'create' });
-        if (!ticket || !monitor.consumeTicket(ticket)) {
-          return respond({ status: 401, type: 'application/json', body: '{"error":"ticket"}' });
-        }
-        monitor.addRelayUsage(relay.scope, 1, 0);
+        const refused = hub.admit(ipOf(req, srv), relay.scope);
+        if (refused) return respond(roomAnswer({ refused }));
       }
 
       if (create) {
@@ -124,7 +115,6 @@ export function startServer(o: BunServerOptions): RunningServer {
         // Atomic symmetric rendezvous for already-paired Memory Card devices:
         // if the peer's room is already open, join as guest instead of failing.
         if (body.pairCode && rooms.has(roomId(body.pairCode, relay.scope))) {
-          monitor.add({ requests: 1 }, now());
           return respond(roomAnswer({ code: body.pairCode, kind: 'memory-card', role: 'guest' }));
         }
 
@@ -144,13 +134,14 @@ export function startServer(o: BunServerOptions): RunningServer {
       }
 
       if (code) {
-        if (hub.connect(ipOf(req, srv))) return respond({ status: 429, type: 'application/json', body: '{"refused":"limit"}' });
+        const id = roomId(code, relay.scope);
+        if (!rooms.has(id)) return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
         const data: Conn = {
-          code: roomId(code, relay.scope),
+          code: id,
           key: url.searchParams.get('key'),
           version: relay.version,
         };
-        return srv.upgrade(req, { data, headers: { 'Sec-WebSocket-Protocol': RELAY_SUBPROTOCOL } })
+        return srv.upgrade(req, { data })
           ? undefined
           : respond({ status: 400, type: 'text/plain', body: 'upgrade' });
       }

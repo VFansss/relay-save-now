@@ -2,7 +2,6 @@
 // Zero PII: tracks only counts, room kinds, timings, and short reason tags.
 
 import { relayByteBudgets, type MonitorSettings } from './config';
-import type { RelayTicket } from './access';
 import type { Counts, MonitorEvent, MonitorEventKind, RoomReport } from './events';
 import type { RelayScope } from './protocol';
 
@@ -87,8 +86,6 @@ export class Monitor {
         'hour INTEGER NOT NULL, api_version TEXT NOT NULL, game_id TEXT NOT NULL, ' +
         'requests INTEGER NOT NULL, bytes INTEGER NOT NULL, PRIMARY KEY (hour, api_version, game_id))',
     );
-    sql.exec('CREATE TABLE IF NOT EXISTS used_tickets (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)');
-    sql.exec('CREATE INDEX IF NOT EXISTS used_tickets_expiry ON used_tickets (expires_at)');
     sql.exec('CREATE TABLE IF NOT EXISTS relay_budget (second INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)');
     sql.exec('CREATE TABLE IF NOT EXISTS relay_daily_budget (day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL)');
   }
@@ -119,16 +116,6 @@ export class Monitor {
         'ON CONFLICT (hour, api_version, game_id) DO UPDATE SET requests = requests + excluded.requests, bytes = bytes + excluded.bytes',
       hourOf(at), scope.apiVersion, scope.gameId, requests, bytes,
     );
-  }
-
-  consumeTicket(ticket: RelayTicket): boolean {
-    const now = this.now();
-    if (ticket.expiresAt <= now) return false;
-    this.sql.exec('DELETE FROM used_tickets WHERE expires_at <= ?', now);
-    return this.sql.exec(
-      'INSERT INTO used_tickets (id, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING id',
-      ticket.id, ticket.expiresAt,
-    ).length === 1;
   }
 
   reserveRelayBytes(bytes: number): boolean {

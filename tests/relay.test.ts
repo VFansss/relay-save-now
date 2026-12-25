@@ -14,7 +14,6 @@ import {
   RELAY_VERSION,
 } from '../src/core/protocol';
 import { Room, type ConnInfo, type RoomPort, type RoomReport, type RoomState, type Socket } from '../src/core/room';
-import { testProtocols, testTicket, TEST_TICKET_SECRET } from './tickets';
 
 const rawCfg = JSON.parse(readFileSync(resolve(import.meta.dir, '../config/legacy.json'), 'utf8')) as RawServerConfig;
 const baseCfg = mapServerConfig(rawCfg);
@@ -42,6 +41,8 @@ function makeRoomState(kind: 'memory-card' | 'adhoc', now = 1_000_000): RoomStat
     joinAttempts: 0,
   };
 }
+
+const encryptedFrame = (ct = 'AAAAAAAAAAAAAAAAAAAAAA==') => ({ t: 'enc', iv: 'AAAAAAAAAAAAAAAA', ct });
 
 describe('protocol and room code validation', () => {
   test('normalizes 6-char Crockford codes and rejects ambiguous letters', () => {
@@ -110,7 +111,8 @@ describe('Room state machine security limits', () => {
     const guest = new FakeSocket();
     room.connect(host, state.hostKey, RELAY_VERSION);
     room.connect(guest, null, RELAY_VERSION);
-    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: '測定' }));
+    const handshake = { t: 'pair_hello', pub: Buffer.alloc(65, 4).toString('base64'), nonce: 'AAAAAAAAAAAAAAAAAAAAAA==', device: '測定' };
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: handshake }));
 
     const restored = new Room(state, baseCfg, port, [...connections]);
     expect(restored.pending).toBe(true);
@@ -185,10 +187,10 @@ describe('Room state machine security limits', () => {
     room.connect(guest, null, RELAY_VERSION);
 
     const chunk = 'A'.repeat(2500);
-    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: chunk }));
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: encryptedFrame(chunk) }));
     expect(ended).toBe(false);
     // Second 2.5 KB chunk pushes relayed total past 4 KB session cap.
-    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: chunk }));
+    await room.message(host, JSON.stringify({ r: 'm', link: 'g1', m: encryptedFrame(chunk) }));
     expect(ended).toBe(true);
     expect(host.closed?.reason).toBe('limit');
   });
@@ -250,7 +252,7 @@ test('enforces the rolling byte cap and the separate UTC daily cap across monito
 async function openWs(url: string): Promise<{ ws: WebSocket; next: () => Promise<Record<string, unknown>> }> {
   const queue: Record<string, unknown>[] = [];
   const waiters: ((msg: Record<string, unknown>) => void)[] = [];
-  const ws = new WebSocket(url, await testProtocols(url));
+  const ws = new WebSocket(url);
   ws.onmessage = ev => {
     const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
     const w = waiters.shift();
@@ -277,23 +279,26 @@ async function openWs(url: string): Promise<{ ws: WebSocket; next: () => Promise
 }
 
 describe('Bun server end-to-end', () => {
-  test('keeps room creation closed until a signing secret is configured', async () => {
+  test('shares an API budget between room creation and WebSocket admission', async () => {
     const srv = startServer({ config: baseCfg, port: 0 });
     try {
       expect((await fetch(`${srv.url}/v1/games/hell2k/health`)).status).toBe(200);
-      expect((await fetch(`${srv.url}/v1/games/hell2k/rooms`, { method: 'POST' })).status).toBe(503);
+      for (let i = 0; i < baseCfg.limits.connectionsPerIpPerMinute - 1; i++) {
+        expect((await fetch(`${srv.url}/v1/games/hell2k/rooms`, { method: 'POST', body: 'invalid' })).status).toBe(400);
+      }
+      await expect(openWs(`${srv.url.replace(/^http/, 'ws')}/v1/games/hell2k/rooms/K7M4QP`)).rejects.toThrow('ws open failed');
+      expect((await fetch(`${srv.url}/v1/games/bdu2k5/rooms`, { method: 'POST' })).status).toBe(429);
     } finally {
       await srv.close();
     }
   });
 
   test('Memory Card relay, paired rendezvous, and monitor', async () => {
-    const srv = startServer({ config: baseCfg, port: 0, monitorToken: 'test-token-123', relayTicketSecret: TEST_TICKET_SECRET, tickMs: 100 });
+    const srv = startServer({ config: baseCfg, port: 0, monitorToken: 'test-token-123', tickMs: 100 });
     const base = `${srv.url}/v1/games/hell2k`;
     const wsBase = base.replace(/^http/, 'ws');
-    const post = async (body: string, ticket?: string) => fetch(`${base}/rooms`, {
+    const post = (body: string) => fetch(`${base}/rooms`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${ticket ?? await testTicket('hell2k', { op: 'create' })}` },
       body,
     });
     try {
@@ -307,12 +312,10 @@ describe('Bun server end-to-end', () => {
       expect((await fetch(`${srv.url}/api/health`)).status).toBe(404);
 
       // 2. Short-code Memory Card room
-      const ticket = await testTicket('hell2k', { op: 'create' });
-      const created = await (await post('{"kind":"memory-card"}', ticket)).json() as { code: string; kind: string; role: string; hostKey: string };
+      const created = await (await post('{"kind":"memory-card"}')).json() as { code: string; kind: string; role: string; hostKey: string };
       expect(created.code.length).toBe(6);
       expect(created.kind).toBe('memory-card');
       expect(created.role).toBe('host');
-      expect((await post('{}', ticket)).status).toBe(401);
       expect((await post(' '.repeat(1025))).status).toBe(413);
 
       const host = await openWs(`${wsBase}/rooms/${created.code}?v=1&key=${created.hostKey}`);
@@ -323,10 +326,10 @@ describe('Bun server end-to-end', () => {
       expect(await host.next()).toEqual({ r: 'join', link: 'g1' });
 
       // Relay opaque E2EE payload both ways + record mc_transfer metric
-      host.ws.send(JSON.stringify({ r: 'm', link: 'g1', m: { t: 'save', ct: 'opaque-cipher' } }));
-      expect(await guest.next()).toEqual({ r: 'm', m: { t: 'save', ct: 'opaque-cipher' } });
-      guest.ws.send(JSON.stringify({ r: 'm', m: { t: 'enc', ct: 'opaque-ack' } }));
-      expect(await host.next()).toEqual({ r: 'm', link: 'g1', m: { t: 'enc', ct: 'opaque-ack' } });
+      host.ws.send(JSON.stringify({ r: 'm', link: 'g1', m: encryptedFrame() }));
+      expect(await guest.next()).toEqual({ r: 'm', m: encryptedFrame() });
+      guest.ws.send(JSON.stringify({ r: 'm', m: encryptedFrame() }));
+      expect(await host.next()).toEqual({ r: 'm', link: 'g1', m: encryptedFrame() });
       host.ws.send(JSON.stringify({ r: 'note', kind: 'mc_transfer' }));
 
       // 3. Paired symmetric rendezvous (first device gets host, second gets guest)
@@ -347,9 +350,7 @@ describe('Bun server end-to-end', () => {
       // 5. Monitor dashboard & APIs
       expect((await fetch(`${srv.url}/monitor/api/live`)).status).toBe(401);
       const auth = { Authorization: 'Bearer test-token-123' };
-      await fetch(`${srv.url}/v1/games/bdu2k5/rooms`, {
-        method: 'POST', headers: { Authorization: `Bearer ${await testTicket('bdu2k5', { op: 'create' })}` },
-      });
+      await fetch(`${srv.url}/v1/games/bdu2k5/rooms`, { method: 'POST' });
       const live = (await (await fetch(`${srv.url}/monitor/api/live`, { headers: auth })).json()) as {
         memoryCardRooms: number;
         requestsToday: number;

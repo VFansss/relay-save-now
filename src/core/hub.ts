@@ -29,10 +29,6 @@ export class Hub {
     opts: { pairCode?: string; taken?: (code: string) => boolean; scope: RelayScope },
   ): (RoomState & { allocation: string }) | { refused: LimitKind } {
     const now = this.now();
-    const busy = this.monitor.busy();
-    this.monitor.add({ requests: 1 }, now);
-    if (busy) return this.refuse('daily', now);
-
     const taken = opts.taken ?? (() => false);
     let code: string;
     if (opts.pairCode) {
@@ -43,7 +39,7 @@ export class Hub {
     }
 
     const hostKey = hex(this.random(KEY_BYTES));
-    const allocation = `${roomId(code, opts.scope)}/${hostKey}`;
+    const allocation = `${roomId(code, opts.scope)}/${hex(this.random(KEY_BYTES))}`;
     const limit = this.gate.room(ip, allocation, now);
     if (limit) return this.refuse(limit, now);
 
@@ -66,7 +62,7 @@ export class Hub {
     this.gate.roomClosed(allocation);
   }
 
-  connect(ip: string): LimitKind | null {
+  admit(ip: string, scope: RelayScope): LimitKind | null {
     const now = this.now();
     if (this.monitor.busy()) {
       this.refuse('daily', now);
@@ -74,6 +70,10 @@ export class Hub {
     }
     const limit = this.gate.connect(ip, now);
     if (limit) this.monitor.record({ at: now, kind: 'limit', detail: limit });
+    else {
+      this.monitor.add({ requests: 1 }, now);
+      this.monitor.addRelayUsage(scope, 1, 0, now);
+    }
     return limit;
   }
 

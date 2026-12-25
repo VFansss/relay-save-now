@@ -2,7 +2,7 @@
 
 ## Status and intent
 
-The standalone relay carries the Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the game-scoped, ticketed API. `config/relay.json` defines the active game registry and traffic limits. Game cutover, the external ticket issuer, and Telegram are pending.
+The standalone relay carries the Memory Card Sync protocol and monitor into this repository. `openapi.yaml` documents the account-free, game-scoped API. `config/relay.json` defines the active game registry and traffic limits. Game cutover and Telegram are pending.
 
 Use the shared relay as a standalone service so games can integrate using its URL, registered game ID, and published contract. Keep the player-facing Memory Card Sync label and preserve compatible client behavior and existing deployment URLs during migration where feasible. The standalone service exposes Memory Card Sync and its monitor.
 
@@ -25,7 +25,7 @@ Enforce 32 MiB over a rolling five minutes and 512 MiB per UTC day globally. Res
 
 ## Access and abuse controls
 
-- Require a short-lived, single-use signed ticket for room creation and upgrades. Bind tickets to the API version, game, operation, and room and role where applicable. The external issuer's identity and enrollment rules remain open.
+- Room creation is public and rate-limited. Room access uses the pairing code and the host key. Apply the API admission limit before reading room creation bodies or looking up WebSocket rooms.
 - Reject unknown or disabled games before allocating rooms. A game disabled for abuse should also lose its active rooms. Constrain message types, sizes and rates, peers, room life, join attempts, and transfer volumes.
 - Keep saves encrypted end to end and ephemeral. The Worker can enforce the transfer envelope and quotas. Receiving clients validate the save contents. Two authorized modified clients can exchange arbitrary bytes within their allowed budget.
 - Start with 60 requests per minute per IP across room creation and WebSocket upgrades, using trusted Cloudflare client metadata and returning 429 before allocating room resources. Cloudflare's edge counter is approximate and per location. Keep independent global budgets. Avoid raw IPs in dashboard metrics.

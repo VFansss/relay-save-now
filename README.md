@@ -7,7 +7,7 @@ Run the relay as a standalone service. Game repositories use the relay URL and
 the API contract as a reference.
 
 - [HTTP API v1](openapi.yaml) and [WebSocket v1](docs/websocket-v1.md)
-- [Access tickets](docs/relay-tickets.md) and [game and service limits](config/relay.json)
+- [Game and service limits](config/relay.json)
 - [Scope](SCOPE.md)
 - [Source attribution](docs/attribution.md)
 - [AGPL-3.0-only license](LICENSE)
@@ -17,7 +17,8 @@ the API contract as a reference.
 With Node.js 24, run `npm ci` and `npm run dev:cloudflare`. Alternatively,
 run `bun src/bun/main.ts` with Bun 1.4.5 or later. Both listen on port 8787 by
 default. Use `http://127.0.0.1:8787/v1/games/{gameId}` as the base URL.
-Room creation and joins need a signing secret and tickets from a trusted issuer.
+Room creation is account-free. Devices pair through a private room code or
+reconnect using their existing pairing ID.
 
 Use `npm run test:cloudflare` for the Worker integration test and `bun test`
 for the Bun relay tests. Keep HTTP changes in `openapi.yaml` and WebSocket
@@ -41,6 +42,14 @@ and [Access token validation](https://developers.cloudflare.com/cloudflare-one/a
 The monitor groups relay requests and forwarded UTF-8 WebSocket bytes by API
 version and registered game. It aggregates size without storing the payload.
 
+## Abuse limits
+
+The relay limits requests per IP, open rooms, join attempts, frame rate,
+payload size, and bytes per session and across the service. It validates the
+pairing and encrypted message envelopes. The receiving game validates the save
+after decryption. Two cooperating clients can still exchange arbitrary encrypted
+bytes within the enforced limits.
+
 ## Environment variables
 
 **GH** means GitHub **Settings → Environments → production**. **CF** means
@@ -53,13 +62,12 @@ copy runtime secrets to Cloudflare.
 | ---: | --- | --- | --- | --- | --- |
 | 1 | `CLOUDFLARE_ACCOUNT_ID` | GH | Environment variable | Deploy | Target Cloudflare account ID |
 | 2 | `CLOUDFLARE_API_TOKEN` | GH | Environment secret | Deploy | **Edit Cloudflare Workers** token scoped to the target account and any managed zones |
-| 3 | `RELAY_TICKET_SECRET` | CF + ticket issuer, or local for development | Worker secret and issuer secret | Room creation and joins | Random secret of at least 32 bytes. Use the same value in the relay and issuer for each environment. |
-| 4 | `MONITOR_TOKEN` | CF or local | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
-| 5 | `RELAY_DB` | Local (Bun) | Variable | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
-| 6 | `RELAY_CONFIG` | Local (Bun) | Variable | Optional config override | Defaults to `config/legacy.json` |
-| 7 | `HOST` | Local (Bun) | Variable | Optional bind address | Defaults to `127.0.0.1` |
-| 8 | `PORT` | Local (Bun) | Variable | Optional listen port | Defaults to `8787` |
-| 9 | `TRUST_PROXY` | Local (Bun) | Variable | Optional proxy support | Set to `1` only behind a trusted proxy |
-| 10 | `TICK_MS` | Local (Bun) | Variable | Optional room timer interval | Defaults to `5000` milliseconds |
-| 11 | `TELEGRAM_BOT_TOKEN` | CF | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
-| 12 | `TELEGRAM_CHAT_ID` | CF | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |
+| 3 | `MONITOR_TOKEN` | CF or local | Worker secret | Bearer-token monitor | High-entropy token shared with operators |
+| 4 | `RELAY_DB` | Local (Bun) | Variable | Optional SQLite path | Defaults to `monitor.sqlite` in the checkout |
+| 5 | `RELAY_CONFIG` | Local (Bun) | Variable | Optional config override | Defaults to `config/legacy.json` |
+| 6 | `HOST` | Local (Bun) | Variable | Optional bind address | Defaults to `127.0.0.1` |
+| 7 | `PORT` | Local (Bun) | Variable | Optional listen port | Defaults to `8787` |
+| 8 | `TRUST_PROXY` | Local (Bun) | Variable | Optional proxy support | Set to `1` only behind a trusted proxy |
+| 9 | `TICK_MS` | Local (Bun) | Variable | Optional room timer interval | Defaults to `5000` milliseconds |
+| 10 | `TELEGRAM_BOT_TOKEN` | CF | Planned Worker secret | Future Telegram notifications | Bot token from BotFather |
+| 11 | `TELEGRAM_CHAT_ID` | CF | Planned Worker secret | Future Telegram notifications | Chat ID for alerts and test messages |

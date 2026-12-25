@@ -2,12 +2,11 @@
 
 import { DurableObject } from 'cloudflare:workers';
 import raw from '../../config/legacy.json';
-import { relayReady, RELAY_SUBPROTOCOL, verifyRelayTicket, type RelayTicket } from '../core/access';
 import { mapServerConfig, type RawServerConfig, type RoomKind } from '../core/config';
 import { CORS, HEALTH, readRoomRequest, relayRoute, roomAnswer, roomPath } from '../core/http';
 import { Hub } from '../core/hub';
 import type { LimitKind } from '../core/limits';
-import { Monitor } from '../core/monitor';
+import { Monitor, type Sql } from '../core/monitor';
 import { monitorGate, monitorRequest, type ApiAnswer } from '../core/monitor-api';
 import { roomId, type RelayScope } from '../core/protocol';
 import { Room, type ConnInfo, type RoomReport, type RoomState, type Socket } from '../core/room';
@@ -20,7 +19,6 @@ interface Env {
   HUB: DurableObjectNamespace<HubObject>;
   ROOMS: DurableObjectNamespace<RoomObject>;
   MONITOR_TOKEN?: string;
-  RELAY_TICKET_SECRET?: string;
   LIMITER?: RateLimit;
 }
 
@@ -62,14 +60,11 @@ export default {
     const code = request.method === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
       ? roomPath(relay.path) : null;
     if (create || code) {
-      if (!env.LIMITER || !relayReady(env.RELAY_TICKET_SECRET)) {
+      if (!env.LIMITER) {
         return respond({ status: 503, type: 'application/json', body: '{"error":"relay_unavailable"}' });
       }
-      const ticket = await verifyRelayTicket(request, env.RELAY_TICKET_SECRET, relay.scope,
-        code ? { op: 'join', room: code, role: url.searchParams.has('key') ? 'host' : 'guest' } : { op: 'create' });
-      if (!ticket || !await hub.consumeTicket(ticket, relay.scope)) {
-        return respond({ status: 401, type: 'application/json', body: '{"error":"ticket"}' });
-      }
+      const refused = await hub.admit(ip, relay.scope);
+      if (refused) return respond(roomAnswer({ refused }));
     }
 
     if (create) {
@@ -103,8 +98,8 @@ export default {
     }
 
     if (code) {
-      if (await hub.admit(ip)) return respond({ status: 429, type: 'application/json', body: '{"refused":"limit"}' });
-      return env.ROOMS.get(env.ROOMS.idFromName(roomId(code, relay.scope))).fetch(request);
+      const id = roomId(code, relay.scope);
+      if (await hub.hasRoom(id)) return env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(request);
     }
 
     return respond({ status: 404, type: 'application/json', body: '{"error":"not_found"}' });
@@ -113,15 +108,18 @@ export default {
 
 export class HubObject extends DurableObject<Env> {
   private readonly hub: Hub;
+  private readonly sql: Sql;
   private lastSweep = 0;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
-    const sql = {
+    this.sql = {
       exec: (text: string, ...params: (string | number | null)[]) =>
         ctx.storage.sql.exec(text, ...params).toArray() as Record<string, unknown>[],
     };
-    const monitor = new Monitor(sql, cfg.monitor, Date.now);
+    this.sql.exec('CREATE TABLE IF NOT EXISTS active_rooms (id TEXT PRIMARY KEY, allocation TEXT NOT NULL, expires_at INTEGER NOT NULL)');
+    this.sql.exec('CREATE INDEX IF NOT EXISTS active_rooms_expiry ON active_rooms (expires_at)');
+    const monitor = new Monitor(this.sql, cfg.monitor, Date.now);
     this.hub = new Hub(
       cfg,
       monitor,
@@ -133,15 +131,22 @@ export class HubObject extends DurableObject<Env> {
   createRoom(ip: string, kind: RoomKind, scope: RelayScope, pairCode?: string): (RoomState & { allocation: string }) | { refused: LimitKind } {
     if (Date.now() - this.lastSweep >= SWEEP_MS) {
       this.hub.sweep();
+      this.sql.exec('DELETE FROM active_rooms WHERE expires_at <= ?', Date.now());
       this.lastSweep = Date.now();
     }
     return this.hub.createRoom(ip, kind, { pairCode, scope });
   }
 
-  consumeTicket(ticket: RelayTicket, scope: RelayScope): boolean {
-    if (!this.hub.monitor.consumeTicket(ticket)) return false;
-    this.hub.monitor.addRelayUsage(scope, 1, 0);
-    return true;
+  registerRoom(id: string, allocation: string, expiresAt: number): void {
+    this.sql.exec(
+      'INSERT INTO active_rooms (id, allocation, expires_at) VALUES (?, ?, ?) ' +
+        'ON CONFLICT (id) DO UPDATE SET allocation = excluded.allocation, expires_at = excluded.expires_at',
+      id, allocation, expiresAt,
+    );
+  }
+
+  hasRoom(id: string): boolean {
+    return this.sql.exec('SELECT 1 FROM active_rooms WHERE id = ? AND expires_at > ?', id, Date.now()).length === 1;
   }
 
   reserveBytes(bytes: number): boolean {
@@ -152,11 +157,14 @@ export class HubObject extends DurableObject<Env> {
     this.hub.cancelRoom(code);
   }
 
-  admit(ip: string): LimitKind | null {
-    return this.hub.connect(ip);
+  admit(ip: string, scope: RelayScope): LimitKind | null {
+    return this.hub.admit(ip, scope);
   }
 
   report(r: RoomReport): void {
+    if (r.live === null && r.allocation) {
+      this.sql.exec('DELETE FROM active_rooms WHERE id = ? AND allocation = ?', r.room, r.allocation);
+    }
     this.hub.monitor.add({ requests: 1 });
     this.hub.report(r);
   }
@@ -181,6 +189,7 @@ export class RoomObject extends DurableObject<Env> {
   private readonly wsOf = new WeakMap<Socket, WebSocket>();
   private reports: RoomReport[] = [];
   private alarmAt: number | null | undefined = undefined;
+  private registration?: Promise<void>;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -194,10 +203,26 @@ export class RoomObject extends DurableObject<Env> {
     });
   }
 
-  async init(state: RoomState): Promise<boolean> {
-    if (this.state) return false;
+  async init(state: RoomState & { allocation: string }): Promise<boolean> {
+    if (this.state) {
+      await this.registration;
+      return false;
+    }
     this.state = state;
     this.room = Room.open(state, cfg, this.port());
+    this.registration = this.env.HUB.get(this.env.HUB.idFromName(HUB_NAME)).registerRoom(
+      roomId(state.code, state.scope), state.allocation, state.createdAt + cfg.limits.memoryCard.roomMaxMs,
+    );
+    try {
+      await this.registration;
+    } catch (error) {
+      this.room = null;
+      this.state = null;
+      await this.ctx.storage.deleteAll();
+      throw error;
+    } finally {
+      this.registration = undefined;
+    }
     await this.settle();
     return true;
   }
@@ -216,7 +241,7 @@ export class RoomObject extends DurableObject<Env> {
       room.connect(this.socket(server), url.searchParams.get('key'), relayRoute(url)?.version ?? 0);
       await this.settle();
     }
-    return new Response(null, { status: 101, webSocket: client, headers: { 'Sec-WebSocket-Protocol': RELAY_SUBPROTOCOL } });
+    return new Response(null, { status: 101, webSocket: client });
   }
 
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {

@@ -3,7 +3,7 @@
 import { gamePolicy, type KindLimits, type RoomKind, type ServerConfig } from './config';
 import { noCounts, type Counts, type MonitorEvent, type MonitorEventKind, type RoomLive, type RoomReport } from './events';
 import { Bucket, type LimitKind } from './limits';
-import { parseGuestFrame, parseHostFrame, roomId, type CloseReason, type LinkPath, type RelayScope, type ServerFrame } from './protocol';
+import { parseGuestFrame, parseHostFrame, roomId, validPeerEnvelope, type CloseReason, type LinkPath, type RelayScope, type ServerFrame } from './protocol';
 
 export type { RoomReport } from './events';
 
@@ -257,13 +257,8 @@ export class Room {
 
   private async fromHost(socket: Socket, text: string): Promise<void> {
     const f = parseHostFrame(text);
-    if (!f || (f.r !== 'm' && (f.r !== 'note' || f.kind !== 'mc_transfer'))) {
-      this.event('error', 'bad_frame');
-      return this.drop(socket, 'bad_frame');
-    }
-    if (f.r === 'note') {
-      return this.event(f.kind, f.players === undefined ? this.state.kind : String(f.players));
-    }
+    if (f?.r === 'note' && f.kind === 'mc_transfer' && f.players === undefined) return this.event(f.kind, this.state.kind);
+    if (f?.r !== 'm' || !validPeerEnvelope(f.m)) return this.badFrame(socket);
     const target = this.guest(f.link);
     if (!target) return;
     return this.relay(target[0], { r: 'm', m: f.m });
@@ -271,14 +266,16 @@ export class Room {
 
   private async fromGuest(socket: Socket, c: Conn, text: string): Promise<void> {
     const f = parseGuestFrame(text);
-    if (!f || f.r !== 'm') {
-      this.event('error', 'bad_frame');
-      return this.drop(socket, 'bad_frame');
-    }
+    if (f?.r !== 'm' || !validPeerEnvelope(f.m)) return this.badFrame(socket);
     const host = this.host;
     if (!host) return;
     const link = c.link!;
     return this.relay(host, { r: 'm', link, m: f.m });
+  }
+
+  private badFrame(socket: Socket): void {
+    this.event('error', 'bad_frame');
+    this.drop(socket, 'bad_frame');
   }
 
   private async relay(to: Socket, frame: ServerFrame): Promise<void> {
