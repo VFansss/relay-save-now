@@ -288,6 +288,7 @@ test('limits Telegram tests, deduplicates openings and sends quota threshold and
     let now = Date.UTC(2026, 11, 25);
     const delivered: string[] = [];
     const fakeFetch = async (_url: string, init: RequestInit) => {
+      expect(init.redirect).toBe('manual');
       const { chat_id, text } = JSON.parse(String(init?.body)) as { chat_id: string; text: string };
       expect(chat_id).toBe('42');
       delivered.push(text);
@@ -306,6 +307,9 @@ test('limits Telegram tests, deduplicates openings and sends quota threshold and
     const invalidResponse = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, async () =>
       new Response('Forbidden', { status: 403 }));
     expect(await invalidResponse.send('test')).toBe('telegram_invalid_response');
+    const redirect = new TelegramNotifications(sql, '123:fake_test_key', '42', () => now, async () =>
+      new Response(null, { status: 302, headers: { Location: 'https://example.com' } }));
+    expect(await redirect.send('test')).toBe('telegram_invalid_response');
     const telegram = new TelegramNotifications(sql, ' 123:fake_test_key\r\n', 42, () => now, fakeFetch);
     expect(telegram.claimOpening('id')).toBe(true);
     expect(telegram.claimOpening('id')).toBe(false);

@@ -55,9 +55,11 @@ export class TelegramNotifications {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: this.chatId, text, link_preview_options: { is_disabled: true } }),
-        redirect: 'error',
+        // The Worker's compatibility date predates support for redirect: 'error'.
+        redirect: 'manual',
         signal: deadline,
       });
+      if (response.status >= 300 && response.status < 400) return 'telegram_invalid_response';
       const result = await response.json().catch(() => null) as { ok?: boolean; description?: string } | null;
       if (response.ok && result?.ok === true) return null;
       if (result?.ok !== false) return deadline.aborted ? 'telegram_timeout' : 'telegram_invalid_response';
