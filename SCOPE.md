@@ -6,6 +6,8 @@ The owner chose relay-save-now as the name for this small, public AGPL-3.0-only 
 
 Extract the shared save relay from hell2k so the third game can integrate via a relay URL, a game ID, and a documented contract. Today hell2k owns the server and bdu2k5 hosts its own Wrangler configuration pointing into the hell2k submodule. Keep the player-facing Memory Card Sync label. Keep a versioned reference for local relay development where needed. Preserve compatible client behavior and existing deployment URLs during migration where feasible. Whether hell2k's Ad-Hoc, lobby, and mock APIs move too is open. The proposed first move is save relay and its monitor.
 
+The public integration surface is the HTTP API and the versioned WebSocket protocol. This repository owns the relay service, its configuration, and its monitor. Game repositories own their Web, Android, and Windows clients, including Memory Card Sync UI and save handling.
+
 ## Contract and configuration
 
 - Maintain OpenAPI for HTTP and document versioned WebSocket handshake, messages, and errors separately. Distinguish the existing protocol from the draft API.
