@@ -111,7 +111,7 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
     expect(paired.map(room => room.role).sort()).toEqual(['guest', 'host']);
     const created = paired.find(room => room.role === 'host')!;
     expect(paired.every(room => room.code === created.code)).toBe(true);
-    expect(await create('bdu2k5')).toMatchObject({ role: 'host', code: created.code });
+    expect(await create('bomb2k5')).toMatchObject({ role: 'host', code: created.code });
 
     const host = await openWs(`${WS_BASE}${root}/rooms/${created.code}?key=${created.hostKey}`);
     const guest = await openWs(`${WS_BASE}${root}/rooms/${created.code}`);
@@ -149,7 +149,7 @@ describe('Cloudflare Worker + Durable Objects integration (wrangler dev)', () =>
         return summary.relayUsage;
       }).toEqual(expect.arrayContaining([
         { apiVersion: 'v1', gameId: 'hell2k', requests: 5, bytes },
-        { apiVersion: 'v1', gameId: 'bdu2k5', requests: 1, bytes: 0 },
+        { apiVersion: 'v1', gameId: 'bomb2k5', requests: 1, bytes: 0 },
       ]));
     } finally {
       host.ws.close();

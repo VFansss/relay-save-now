@@ -77,7 +77,7 @@ describe('protocol and room code validation', () => {
 describe('Room state machine security limits', () => {
   test('applies the registered game cap before reserving global bytes', async () => {
     const now = 1_000_000;
-    const state: RoomState = { ...makeRoomState('memory-card', now), scope: { apiVersion: 'v1', gameId: 'bdu2k5' } };
+    const state: RoomState = { ...makeRoomState('memory-card', now), scope: { apiVersion: 'v1', gameId: 'bomb2k5' } };
     let reserved = 0;
     const room = Room.open(state, baseCfg, {
       now: () => now,
@@ -240,7 +240,7 @@ test('builds the chart from game traffic and keeps monitor reads out of request 
     let now = Date.UTC(2026, 11, 25, 12);
     const monitor = new Monitor(sql, baseCfg.monitor, () => now);
     monitor.add({ requests: 37 });
-    monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'bdu2k5' }, 2, 100, now - 3_600_000);
+    monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'bomb2k5' }, 2, 100, now - 3_600_000);
     monitor.addRelayUsage({ apiVersion: 'v1', gameId: 'hell2k' }, 1, 200);
     monitor.countRequest('relay.createRoom');
     for (const [path, source] of [['live', 'poll'], ['events', 'refresh'], ['summary', 'refresh'], ['live', 'poll'], ['summary', 'navigation']]) {
@@ -257,10 +257,10 @@ test('builds the chart from game traffic and keeps monitor reads out of request 
       { operation: 'relay.historical', requests: 2 },
     ]);
     expect(monitor.summary('7d').series.at(-1)?.games).toEqual([
-      { gameId: 'bdu2k5', requests: 2, bytes: 100 },
+      { gameId: 'bomb2k5', requests: 2, bytes: 100 },
       { gameId: 'hell2k', requests: 1, bytes: 200 },
     ]);
-    expect(monitor.summary('day').series.at(-2)?.games).toEqual([{ gameId: 'bdu2k5', requests: 2, bytes: 100 }]);
+    expect(monitor.summary('day').series.at(-2)?.games).toEqual([{ gameId: 'bomb2k5', requests: 2, bytes: 100 }]);
     expect(sql.exec("SELECT value FROM hourly WHERE metric = 'requests' AND hour >= 0")).toEqual([{ value: 37 }]);
     // Simulate upgrading a database created before lifetime totals existed.
     sql.exec('DELETE FROM monitor_state');
@@ -408,7 +408,7 @@ describe('Bun server end-to-end', () => {
         expect((await fetch(`${srv.url}/v1/games/hell2k/rooms`, { method: 'POST', body: 'invalid' })).status).toBe(400);
       }
       await expect(openWs(`${srv.url.replace(/^http/, 'ws')}/v1/games/hell2k/rooms/K7M4QP`)).rejects.toThrow('ws open failed');
-      expect((await fetch(`${srv.url}/v1/games/bdu2k5/rooms`, { method: 'POST' })).status).toBe(429);
+      expect((await fetch(`${srv.url}/v1/games/bomb2k5/rooms`, { method: 'POST' })).status).toBe(429);
     } finally {
       await srv.close();
     }
@@ -471,7 +471,7 @@ describe('Bun server end-to-end', () => {
       // 5. Monitor dashboard & APIs
       expect((await fetch(`${srv.url}/monitor/api/live`)).status).toBe(401);
       const auth = { Authorization: 'Bearer test-token-123' };
-      await fetch(`${srv.url}/v1/games/bdu2k5/rooms`, { method: 'POST' });
+      await fetch(`${srv.url}/v1/games/bomb2k5/rooms`, { method: 'POST' });
       const live = (await (await fetch(`${srv.url}/monitor/api/live`, { headers: auth })).json()) as {
         memoryCardRooms: number;
         requestsToday: number;
@@ -479,7 +479,7 @@ describe('Bun server end-to-end', () => {
       };
       expect(live.memoryCardRooms).toBeGreaterThanOrEqual(1);
       expect(live.requestsToday).toBeGreaterThan(0);
-      expect(live.relayUsage).toContainEqual({ apiVersion: 'v1', gameId: 'bdu2k5', requests: 1, bytes: 0 });
+      expect(live.relayUsage).toContainEqual({ apiVersion: 'v1', gameId: 'bomb2k5', requests: 1, bytes: 0 });
 
       host.ws.close();
       guest.ws.close();

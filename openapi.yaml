@@ -312,6 +312,7 @@ components:
       in: path
       required: true
       description: Registered game and room namespace. The ID selects a namespace.
+      example: bomb2k5
       schema:
         type: string
         pattern: '^[a-z0-9][a-z0-9-]*$'

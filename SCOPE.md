@@ -16,7 +16,7 @@ The public integration surface is the HTTP API and the versioned WebSocket proto
 
 | Game | File bytes | Estimated relay bytes without gzip | Message cap | Session cap |
 | --- | ---: | ---: | ---: | ---: |
-| Smart Bomb (bdu2k5) | 6,932 | 12.3 KiB | 16 KiB | 64 KiB |
+| Smart Bomb (bomb2k5) | 6,932 | 12.3 KiB | 16 KiB | 64 KiB |
 | Work Time Fun (hell2k) | 256,336 | 447 KiB | 64 KiB | 1 MiB |
 
 Smart Bomb's 166 local copies were all the same size, with gzip output between 322 and 400 bytes. Sync sends BOMBSAVE.BIN alone. Work Time Fun syncs BH2000.BIN, whose size comes from hell2k/SAVEDATA.md. No local copy was available. Relay estimates include nested Base64. Session caps allow one uncompressed transfer in each direction.
