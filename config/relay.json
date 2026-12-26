@@ -7,6 +7,13 @@
       "maxMessageBytes": 16384,
       "maxSessionBytes": 65536
     },
+    "coded2k5": {
+      "name": "Coded Arms",
+      "color": "#1ee38b",
+      "enabled": true,
+      "maxMessageBytes": 65536,
+      "maxSessionBytes": 524288
+    },
     "hell2k": {
       "name": "Work Time Fun",
       "color": "#20aabb",
